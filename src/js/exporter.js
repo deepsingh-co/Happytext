@@ -1,0 +1,275 @@
+/**
+ * Export utilities: PNG download, true vector SVG generation,
+ * Poster Video loop (MediaRecorder), and pure-JS PNG frames (.zip) builder.
+ */
+import { renderGardenScene } from './botanical.js';
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export function exportCanvasPNG(canvas, filename = 'type-garden.png') {
+  canvas.toBlob((blob) => {
+    if (blob) triggerDownload(blob, filename);
+  }, 'image/png');
+}
+
+export function generateGardenSVG(width, height, state) {
+  const { items, palette } = state;
+  const count = Math.max(1, items.length);
+  const maxContentWidth = width * 0.82;
+  const fontSize = Math.max(36, Math.min(height * 0.28, width * 0.18, maxContentWidth / Math.max(2.6, count * 0.72)));
+  const centerY = height * 0.54;
+  const scale = fontSize * 0.92;
+  const charStep = fontSize * 0.68;
+  const totalWidth = items.length * charStep;
+  const startX = width / 2 - totalWidth / 2 + charStep / 2;
+
+  const parts = [];
+  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`);
+  parts.push(`<rect width="100%" height="100%" fill="${palette.bg}"/>`);
+
+  items.forEach((item, idx) => {
+    const cx = startX + idx * charStep;
+    const escapedChar = item.char.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    parts.push(
+      `<text x="${cx.toFixed(1)}" y="${centerY.toFixed(1)}" fill="${palette.text}" font-family="'Playfair Display', Georgia, serif" font-size="${fontSize.toFixed(1)}" font-weight="700" text-anchor="middle" dominant-baseline="central">${escapedChar}</text>`
+    );
+
+    item.stems.forEach((stem) => {
+      const p0x = (cx + stem.p0.x * scale).toFixed(1);
+      const p0y = (centerY + stem.p0.y * scale).toFixed(1);
+      const p1x = (cx + stem.p1.x * scale).toFixed(1);
+      const p1y = (centerY + stem.p1.y * scale).toFixed(1);
+      const p2x = (cx + stem.p2.x * scale).toFixed(1);
+      const p2y = (centerY + stem.p2.y * scale).toFixed(1);
+      const p3x = (cx + stem.p3.x * scale).toFixed(1);
+      const p3y = (centerY + stem.p3.y * scale).toFixed(1);
+      const sw = Math.max(1.5, stem.thickness * scale).toFixed(1);
+
+      parts.push(
+        `<path d="M ${p0x} ${p0y} C ${p1x} ${p1y}, ${p2x} ${p2y}, ${p3x} ${p3y}" fill="none" stroke="${palette.stem}" stroke-width="${sw}" stroke-linecap="round"/>`
+      );
+
+      if (stem.hasBloom) {
+        const r = (stem.bloomRadius * scale).toFixed(1);
+        parts.push(`<circle cx="${p3x}" cy="${p3y}" r="${r}" fill="${palette.flower}"/>`);
+        let spiralD = '';
+        const steps = 28;
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          const theta = t * Math.PI * 2 * 2.4;
+          const sr = t * stem.bloomRadius * scale * 0.7;
+          const sx = (parseFloat(p3x) + Math.cos(theta) * sr).toFixed(1);
+          const sy = (parseFloat(p3y) + Math.sin(theta) * sr).toFixed(1);
+          spiralD += s === 0 ? `M ${sx} ${sy}` : ` L ${sx} ${sy}`;
+        }
+        parts.push(
+          `<path d="${spiralD}" fill="none" stroke="${palette.flowerDetail}" stroke-width="${Math.max(1, stem.bloomRadius * scale * 0.09).toFixed(1)}" stroke-linecap="round"/>`
+        );
+      }
+    });
+  });
+
+  parts.push('</svg>');
+  return parts.join('\n');
+}
+
+export function exportGardenSVG(width, height, state, filename = 'type-garden.svg') {
+  const svg = generateGardenSVG(width, height, state);
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  triggerDownload(blob, filename);
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildZip(files) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  files.forEach(({ name, data }) => {
+    const nameBytes = encoder.encode(name);
+    const crc = crc32(data);
+    const size = data.length;
+
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    localHeader.set(nameBytes, 30);
+
+    localParts.push(localHeader, data);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+
+    centralParts.push(centralHeader);
+    offset += localHeader.length + size;
+  });
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
+}
+
+export async function exportPosterFramesZip(items, palette, flowerStyle, motion, onProgress) {
+  const fps = 30;
+  const totalFrames = Math.max(15, Math.round(motion.durationSec * fps));
+  const offscreen = document.createElement('canvas');
+  offscreen.width = 1080;
+  offscreen.height = 1080;
+  const ctx = offscreen.getContext('2d');
+  const files = [];
+
+  for (let f = 0; f < totalFrames; f++) {
+    const p = f / totalFrames;
+    renderGardenScene(ctx, 1080, 1080, {
+      items: items.map((it) => ({ ...it, growth: 1 })),
+      palette,
+      flowerStyle,
+      time: p * motion.durationSec,
+      motion,
+      loopProgress: p
+    });
+
+    const blob = await new Promise((resolve) => offscreen.toBlob(resolve, 'image/png'));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const idxStr = String(f + 1).padStart(4, '0');
+    files.push({ name: `frame_${idxStr}.png`, data: buf });
+
+    if (onProgress) onProgress((f + 1) / totalFrames, `Rendering frame ${f + 1}/${totalFrames}`);
+    if (f % 6 === 0) await new Promise((r) => setTimeout(r, 0));
+  }
+
+  const zipBlob = buildZip(files);
+  triggerDownload(zipBlob, `type-garden-${motion.id}-frames.zip`);
+}
+
+export async function exportPosterVideoLoop(items, palette, flowerStyle, motion, onProgress) {
+  if (typeof MediaRecorder === 'undefined') {
+    throw new Error('Video recording is not supported in this browser.');
+  }
+
+  const offscreen = document.createElement('canvas');
+  offscreen.width = 1080;
+  offscreen.height = 1080;
+  const ctx = offscreen.getContext('2d');
+
+  const stream = offscreen.captureStream(30);
+  const mimeCandidates = [
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=vp9',
+    'video/webm'
+  ];
+  const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+  const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+
+  const recorder = new MediaRecorder(stream, {
+    mimeType,
+    videoBitsPerSecond: 6_000_000
+  });
+  const chunks = [];
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) chunks.push(e.data);
+  };
+
+  const durationMs = motion.durationSec * 1000;
+  const startTime = performance.now();
+
+  recorder.start();
+
+  await new Promise((resolve) => {
+    function step(now) {
+      const elapsed = now - startTime;
+      const p = Math.min(1, elapsed / durationMs);
+      renderGardenScene(ctx, 1080, 1080, {
+        items: items.map((it) => ({ ...it, growth: 1 })),
+        palette,
+        flowerStyle,
+        time: p * motion.durationSec,
+        motion,
+        loopProgress: p
+      });
+      if (onProgress) onProgress(p, `Recording loop (${Math.round(p * 100)}%)`);
+      if (elapsed < durationMs) {
+        requestAnimationFrame(step);
+      } else {
+        recorder.stop();
+        resolve();
+      }
+    }
+    requestAnimationFrame(step);
+  });
+
+  await new Promise((resolve) => {
+    recorder.onstop = resolve;
+  });
+
+  const videoBlob = new Blob(chunks, { type: mimeType });
+  triggerDownload(videoBlob, `type-garden-${motion.id}.${ext}`);
+}

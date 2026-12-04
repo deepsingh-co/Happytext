@@ -1,0 +1,60 @@
+:root {
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
+
+  /* Dynamic palette tokens (overridden in JS per active palette) */
+  --bg-color: #09090b;
+  --text-color: #f8fafc;
+  --stem-color: #2563eb;
+  --flower-color: #ff4526;
+  --flower-detail: #ffd6d0;
+
+  /* Floating UI surface tokens */
+  --ui-bg: rgba(18, 18, 22, 0.76);
+  --ui-bg-hover: rgba(34, 34, 42, 0.92);
+  --ui-text: #f4f4f5;
+  --ui-muted: #a1a1aa;
+  --ui-border: rgba(255, 255, 255, 0.14);
+  --ui-pill-active-bg: #ffffff;
+  --ui-pill-active-text: #09090b;
+
+  --radius-pill: 9999px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+  --transition-fast: 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-color);
+  color: var(--ui-text);
+  font-family: var(--font-mono);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 280ms ease;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+#mobile-type-input {
+  position: fixed;
+  top: -200px;
+  left: -200px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
