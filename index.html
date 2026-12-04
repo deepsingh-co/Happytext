@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Type Garden — Interactive Botanical Typography</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,700;1,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="src/styles/tokens.css" />
+  <link rel="stylesheet" href="src/styles/layout.css" />
+  <link rel="stylesheet" href="src/styles/components.css" />
+</head>
+<body class="mode-type">
+  <!-- Hidden input for mobile/touch virtual keyboard support -->
+  <input
+    id="mobile-type-input"
+    type="text"
+    autocomplete="off"
+    autocorrect="off"
+    autocapitalize="characters"
+    spellcheck="false"
+    aria-label="Type to grow flowers"
+  />
+
+  <!-- Top Bar -->
+  <header class="top-bar">
+    <div class="top-left">
+      <div class="btn-row">
+        <button id="copy-code-btn" class="pill-btn" type="button" title="Copy current SVG artwork">
+          <span class="btn-label">Copy SVG</span>
+        </button>
+        <button id="seed-demo-btn" class="pill-btn pill-btn--accent" type="button" title="Regrow botanical stems">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22v-9" />
+            <path d="M12 13C12 8 16 5 20 5c0 4-3 8-8 8Z" />
+            <path d="M12 16C12 12 8 9 4 9c0 4 3 7 8 7Z" />
+          </svg>
+          <span>Regrow</span>
+        </button>
+      </div>
+      <p id="copy-hint" class="copy-hint" aria-live="polite">
+        <span class="credit-line">Type Garden Studio · Interactive Botanical Type</span>
+      </p>
+    </div>
+
+    <div class="top-right">
+      <nav class="mode-toggle" role="tablist" aria-label="Workspace Mode">
+        <button id="mode-type-btn" class="mode-pill is-active" type="button" role="tab" aria-selected="true" data-mode="type">
+          Type
+        </button>
+        <button id="mode-poster-btn" class="mode-pill" type="button" role="tab" aria-selected="false" data-mode="poster">
+          Poster
+        </button>
+        <button id="mode-animations-btn" class="mode-pill" type="button" role="tab" aria-selected="false" data-mode="animations">
+          Animations
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- TYPE MODE VIEW -->
+  <main id="type-view" class="type-view" aria-label="Interactive Type Canvas">
+    <canvas id="type-canvas"></canvas>
+
+    <!-- Bottom Controls -->
+    <footer class="bottom-bar">
+      <div class="bottom-left">
+        <div class="key-hints" role="note">
+          <span><kbd>type</kbd> to grow</span>
+          <span><kbd>space</kbd> cuts</span>
+          <span><kbd>backspace</kbd> withers</span>
+          <span><kbd>enter</kbd> clears</span>
+        </div>
+        <button id="tap-to-type-btn" class="tap-type-btn" type="button">
+          tap to type
+        </button>
+      </div>
+
+      <div class="bottom-right">
+        <div id="type-flower-bar" class="flower-bar" role="radiogroup" aria-label="Flower Style"></div>
+        <div id="type-palette-bar" class="palette-bar" role="radiogroup" aria-label="Color Palettes"></div>
+        <div class="export-group">
+          <button id="export-png-btn" class="pill-btn" type="button">PNG</button>
+          <button id="export-svg-btn" class="pill-btn" type="button">SVG</button>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <!-- POSTER MODE VIEW -->
+  <section id="poster-view" class="poster-view is-hidden" aria-label="Poster Loop Studio">
+    <aside class="poster-sidebar">
+      <div class="poster-meta" id="poster-meta">1:1 · 3s loop · 30 fps</div>
+
+      <div class="control-block">
+        <label class="control-label" for="poster-words-input">Words</label>
+        <input
+          id="poster-words-input"
+          class="text-input"
+          type="text"
+          maxlength="24"
+          placeholder="BLOOM"
+          value="BLOOM"
+        />
+        <button id="poster-regrow-btn" class="secondary-btn" type="button">
+          Regrow garden
+        </button>
+      </div>
+
+      <div class="control-block">
+        <span class="control-label">Flower Style</span>
+        <div id="poster-flower-grid" class="poster-flower-grid" role="radiogroup" aria-label="Flower Style"></div>
+      </div>
+
+      <div class="control-block">
+        <span class="control-label">Motion</span>
+        <div id="motion-list" class="motion-list" role="radiogroup" aria-label="Motion Presets"></div>
+      </div>
+
+      <div class="control-block">
+        <span class="control-label">Palette</span>
+        <div id="poster-palette-grid" class="poster-palette-grid" role="radiogroup" aria-label="Poster Palettes"></div>
+      </div>
+
+      <div class="control-block export-block">
+        <span class="control-label">Export · 1080 × 1080 loop</span>
+        <button id="export-video-btn" class="primary-btn" type="button">
+          Export Video loop
+        </button>
+        <button id="export-zip-btn" class="secondary-btn" type="button">
+          PNG frames (.zip)
+        </button>
+        <div id="export-progress" class="export-progress is-hidden" aria-live="polite">
+          <div class="progress-track">
+            <div id="export-progress-fill" class="progress-fill"></div>
+          </div>
+          <span id="export-progress-text" class="progress-text">Rendering…</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="poster-stage">
+      <div class="poster-frame">
+        <canvas id="poster-canvas" width="1080" height="1080"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- ANIMATIONS SHOWCASE VIEW -->
+  <section id="animations-view" class="animations-view is-hidden" aria-label="Botanical Animation Presets">
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">Procedural Botanical Animations</h1>
+        <p class="section-subtitle">
+          Every preset runs live on HTML5 Canvas using Bezier stem interpolation, customizable flower blooms, and loopable time curves.
+        </p>
+      </div>
+      <button id="animations-back-btn" class="pill-btn pill-btn--accent" type="button">Open Live Type Canvas</button>
+    </div>
+    <div id="animations-grid" class="animations-grid"></div>
+  </section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="src/js/app.js"></script>
+</body>
+</html>
