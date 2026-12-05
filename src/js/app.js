@@ -336,9 +336,13 @@ function computeTypeSafeLayout(w, h) {
   const trRect = topRightRowEl ? topRightRowEl.getBoundingClientRect() : null;
   const bdRect = bottomDockEl ? bottomDockEl.getBoundingClientRect() : null;
 
+  const pqRect = w <= 900 && !portraitQuickBar.classList.contains('is-hidden')
+    ? portraitQuickBar.getBoundingClientRect()
+    : null;
   const topBarBottom = Math.max(
     tlRect && tlRect.height > 0 ? tlRect.bottom : 0,
-    trRect && trRect.height > 0 ? trRect.bottom : 0
+    trRect && trRect.height > 0 ? trRect.bottom : 0,
+    pqRect && pqRect.height > 0 ? pqRect.bottom : 0
   );
   const safeTop =
     topBarBottom > 0 ? Math.min(h * 0.34, topBarBottom + 10) : Math.min(64, Math.max(48, h * 0.08));

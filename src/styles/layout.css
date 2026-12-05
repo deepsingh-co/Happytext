@@ -250,14 +250,17 @@
   .bottom-right {
     justify-content: space-between;
     flex-wrap: wrap;
+    gap: 8px;
   }
 
-  .key-hints {
+  .bottom-left {
     display: none;
   }
 
-  .tap-type-btn {
-    display: inline-flex;
+  .toast {
+    top: 8px;
+    font-size: 11px;
+    padding: 6px 12px;
   }
 
   .poster-view {
