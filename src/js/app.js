@@ -60,7 +60,8 @@ const state = {
   autoCycleTimer: null,
   posterIncludePortrait: true,
   posterReplayStartMs: null,
-  posterLoopAnchorMs: performance.now()
+  posterLoopAnchorMs: performance.now(),
+  typeLayout: null
 };
 
 // DOM Elements
@@ -326,10 +327,45 @@ function regrowGarden() {
 
 // ---------- Portrait & Upload Showcase Logic ----------
 
+function computeTypeSafeLayout(w, h) {
+  const topLeftEl = document.querySelector('.top-left');
+  const topRightRowEl = document.querySelector('.top-right-row');
+  const bottomDockEl = document.querySelector('.bottom-dock');
+
+  const tlRect = topLeftEl ? topLeftEl.getBoundingClientRect() : null;
+  const trRect = topRightRowEl ? topRightRowEl.getBoundingClientRect() : null;
+  const bdRect = bottomDockEl ? bottomDockEl.getBoundingClientRect() : null;
+
+  const topBarBottom = Math.max(
+    tlRect && tlRect.height > 0 ? tlRect.bottom : 0,
+    trRect && trRect.height > 0 ? trRect.bottom : 0
+  );
+  const safeTop =
+    topBarBottom > 0 ? Math.min(h * 0.34, topBarBottom + 10) : Math.min(64, Math.max(48, h * 0.08));
+  const safeBottom =
+    bdRect && bdRect.height > 0
+      ? Math.max(safeTop + 180, bdRect.top - 10)
+      : Math.max(safeTop + 180, h - 112);
+
+  const availH = Math.max(180, safeBottom - safeTop);
+  const nameZoneH = Math.max(76, Math.min(168, availH * 0.25));
+  const sidePad = Math.round(Math.max(12, Math.min(44, w * 0.03)));
+  const stageH = Math.max(150, availH - nameZoneH * 0.72);
+  const centerY = safeBottom - Math.max(36, nameZoneH * 0.42);
+  const pureCenterY = (safeTop + safeBottom) / 2;
+
+  return {
+    stage: { x: sidePad, y: safeTop, w: Math.max(120, w - sidePad * 2), h: stageH },
+    centerYRatio: centerY / Math.max(1, h),
+    maxFontSize: Math.max(24, nameZoneH * 0.62),
+    pureCenterYRatio: pureCenterY / Math.max(1, h),
+    pureMaxFontSize: Math.max(34, availH * 0.34)
+  };
+}
+
 function getTypePortraitStage(w, h) {
-  const topPad = Math.min(54, Math.max(40, h * 0.065));
-  const stageH = Math.max(180, h * 0.55);
-  return { x: 0, y: topPad, w, h: stageH };
+  state.typeLayout = computeTypeSafeLayout(w, h);
+  return state.typeLayout.stage;
 }
 
 function buildTypePortrait() {
@@ -342,7 +378,7 @@ function buildTypePortrait() {
 
 function buildPosterPortrait() {
   if (!posterPortrait.hasImage()) return;
-  posterPortrait.build(1080, 1080, { x: 0, y: 24, w: 1080, h: 685 }, 1, state.palette);
+  posterPortrait.build(1080, 1080, { x: 40, y: 28, w: 1000, h: 705 }, 1, state.palette);
 }
 
 function getActiveGalleryItem() {
@@ -916,6 +952,7 @@ function resizeTypeCanvas() {
   typeCanvas.width = Math.floor(w * dpr);
   typeCanvas.height = Math.floor(h * dpr);
   typeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  state.typeLayout = computeTypeSafeLayout(w, h);
 
   if (typePortrait.hasImage()) {
     clearTimeout(portraitResizeTimer);
@@ -1376,10 +1413,11 @@ function tick(now) {
       typePortrait.render(typeCtx, w, h, now, state.palette, {
         showBackdrop: true,
         showLens: true,
-        introZoomScale: 0.52
+        introZoomScale: 0.24
       });
     }
 
+    const layout = state.typeLayout || computeTypeSafeLayout(w, h);
     renderGardenScene(typeCtx, w, h, {
       items: state.items,
       witheringItems: state.witheringItems,
@@ -1391,8 +1429,9 @@ function tick(now) {
       showCursor: true,
       butterfly: state.butterfly,
       transparentBg: hasPortrait,
-      centerYRatio: hasPortrait ? 0.745 : 0.48,
-      fontScale: hasPortrait ? 0.50 : 1,
+      centerYRatio: hasPortrait ? layout.centerYRatio : layout.pureCenterYRatio,
+      fontScale: hasPortrait ? 0.56 : 1,
+      maxFontSize: hasPortrait ? layout.maxFontSize : layout.pureMaxFontSize,
       placeholderText: 'Write a name…'
     });
   } else if (state.mode === 'poster') {

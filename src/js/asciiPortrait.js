@@ -292,8 +292,8 @@ export class AsciiPortraitEngine {
     }
 
     const imgAspect = this.image.width / Math.max(1, this.image.height);
-    const maxH = rect.h * 0.96;
-    const maxW = rect.w * 0.88;
+    const maxH = rect.h * 0.98;
+    const maxW = rect.w * 0.94;
     const portraitH = Math.min(maxH, maxW / imgAspect);
     const portraitW = portraitH * imgAspect;
 
@@ -320,7 +320,7 @@ export class AsciiPortraitEngine {
     this.cellH = portraitH / rows;
     this.cellW = portraitW / cols;
     this.offsetX = rect.x + (rect.w - cols * this.cellW) / 2;
-    this.offsetY = rect.y + Math.max(0, (rect.h - rows * this.cellH) * 0.28);
+    this.offsetY = rect.y + Math.max(0, (rect.h - rows * this.cellH) * 0.42);
     this.mouseRadius = Math.max(95, rect.h * 0.24);
 
     const { cellW, cellH, offsetX, offsetY } = this;
@@ -1038,8 +1038,9 @@ export class AsciiPortraitEngine {
       this.drawBloom(lctx, width, height);
     }
 
-    const fadeStart = stage.y + stage.h * 0.9;
-    const fadeEnd = Math.min(height, stage.y + stage.h + 26);
+    const portraitBottom = offsetY + rows * cellH;
+    const fadeStart = Math.min(stage.y + stage.h * 0.92, portraitBottom - 18);
+    const fadeEnd = Math.min(height, Math.max(stage.y + stage.h + 20, portraitBottom + 14));
     if (fadeEnd > fadeStart) {
       lctx.save();
       lctx.globalCompositeOperation = 'destination-out';

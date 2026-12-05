@@ -114,7 +114,7 @@ export function buildCharBotanicals(char, index, seedBase) {
       thickness: 0.022 + rng() * 0.012,
       phase: rng() * Math.PI * 2,
       delay: i * 0.08 + rng() * 0.08,
-      bloomRadius: 0.14 + rng() * 0.11,
+      bloomRadius: 0.17 + rng() * 0.11,
       bloomPetals: 6 + Math.floor(rng() * 3),
       bloomRotation: rng() * Math.PI * 2,
       mixedVariant: CONCRETE_FLOWERS[Math.floor(rng() * CONCRETE_FLOWERS.length)],
@@ -136,8 +136,42 @@ export function buildCharBotanicals(char, index, seedBase) {
   };
 }
 
+function parseHex(hex) {
+  if (!hex || typeof hex !== 'string') return [255, 80, 60];
+  let clean = hex.replace('#', '').trim();
+  if (clean.length === 3) {
+    clean = clean
+      .split('')
+      .map((c) => c + c)
+      .join('');
+  }
+  const num = parseInt(clean, 16);
+  if (Number.isNaN(num) || clean.length !== 6) return [255, 80, 60];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function rgbaStr(r, g, b, a = 1) {
+  return `rgba(${clamp(Math.round(r), 0, 255)},${clamp(Math.round(g), 0, 255)},${clamp(Math.round(b), 0, 255)},${clamp(a, 0, 1)})`;
+}
+
+function mixHex(hexA, hexB, t, alpha = 1) {
+  const [ar, ag, ab] = parseHex(hexA);
+  const [br, bg, bb] = parseHex(hexB);
+  const k = clamp(t, 0, 1);
+  return rgbaStr(ar + (br - ar) * k, ag + (bg - ag) * k, ab + (bb - ab) * k, alpha);
+}
+
+function shadeHex(hex, factor, alpha = 1) {
+  const [r, g, b] = parseHex(hex);
+  if (factor <= 1) {
+    return rgbaStr(r * factor, g * factor, b * factor, alpha);
+  }
+  const t = clamp(factor - 1, 0, 1);
+  return rgbaStr(r + (255 - r) * t, g + (255 - g) * t, b + (255 - b) * t, alpha);
+}
+
 /**
- * Draws a flower bloom according to the selected style (rose, daisy, lotus, wildflower).
+ * Draws a realistic multi-layered botanical bloom (rose, daisy, lotus, wildflower).
  */
 function drawBloom(ctx, x, y, radius, petals, rotation, palette, style = 'rose', alpha = 1) {
   if (radius <= 0.5 || alpha <= 0.01) return;
@@ -146,113 +180,293 @@ function drawBloom(ctx, x, y, radius, petals, rotation, palette, style = 'rose',
   ctx.rotate(rotation);
   ctx.globalAlpha = alpha;
 
-  if (style === 'daisy') {
-    const count = Math.max(10, petals + 4);
+  if (radius < 3.2) {
     ctx.fillStyle = palette.flower;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  const fl = palette.flower;
+  const det = palette.flowerDetail;
+  const stm = palette.stem;
+
+  if (style === 'daisy') {
+    const count = Math.max(12, petals + 6);
+    // Back ring of slightly shaded petals
     for (let i = 0; i < count; i++) {
       ctx.save();
-      ctx.rotate((i / count) * Math.PI * 2);
+      ctx.rotate(((i + 0.5) / count) * Math.PI * 2);
+      const grad = ctx.createLinearGradient(0, 0, radius * 1.12, 0);
+      grad.addColorStop(0, shadeHex(fl, 0.72));
+      grad.addColorStop(0.65, shadeHex(fl, 0.92));
+      grad.addColorStop(1, mixHex(fl, det, 0.28));
+      ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.ellipse(radius * 0.68, 0, radius * 0.52, radius * 0.2, 0, 0, Math.PI * 2);
+      ctx.moveTo(radius * 0.16, 0);
+      ctx.bezierCurveTo(radius * 0.45, -radius * 0.16, radius * 1.05, -radius * 0.14, radius * 1.1, 0);
+      ctx.bezierCurveTo(radius * 1.05, radius * 0.14, radius * 0.45, radius * 0.16, radius * 0.16, 0);
       ctx.fill();
       ctx.restore();
     }
-    ctx.fillStyle = palette.flowerDetail;
+
+    // Front luminous ray petals with subtle vein crease
+    for (let i = 0; i < count; i++) {
+      ctx.save();
+      ctx.rotate((i / count) * Math.PI * 2);
+      const grad = ctx.createLinearGradient(radius * 0.15, 0, radius * 1.18, 0);
+      grad.addColorStop(0, mixHex(fl, det, 0.25));
+      grad.addColorStop(0.45, fl);
+      grad.addColorStop(1, mixHex(fl, '#ffffff', 0.28));
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(radius * 0.18, 0);
+      ctx.bezierCurveTo(radius * 0.48, -radius * 0.18, radius * 1.12, -radius * 0.16, radius * 1.18, 0);
+      ctx.bezierCurveTo(radius * 1.12, radius * 0.16, radius * 0.48, radius * 0.18, radius * 0.18, 0);
+      ctx.fill();
+
+      ctx.strokeStyle = shadeHex(fl, 0.65, 0.22);
+      ctx.lineWidth = Math.max(0.6, radius * 0.03);
+      ctx.beginPath();
+      ctx.moveTo(radius * 0.26, 0);
+      ctx.lineTo(radius * 0.96, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Center shadow + domed Fibonacci floret disc
+    const discR = radius * 0.34;
+    ctx.fillStyle = shadeHex(stm, 0.55, 0.5);
     ctx.beginPath();
-    ctx.arc(0, 0, radius * 0.36, 0, Math.PI * 2);
+    ctx.arc(0, 0, discR * 1.12, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = palette.stem;
+
+    const discGrad = ctx.createRadialGradient(-discR * 0.25, -discR * 0.25, discR * 0.08, 0, 0, discR);
+    discGrad.addColorStop(0, mixHex(det, '#ffffff', 0.35));
+    discGrad.addColorStop(0.55, det);
+    discGrad.addColorStop(1, shadeHex(det, 0.55));
+    ctx.fillStyle = discGrad;
     ctx.beginPath();
-    ctx.arc(0, 0, radius * 0.14, 0, Math.PI * 2);
+    ctx.arc(0, 0, discR, 0, Math.PI * 2);
     ctx.fill();
+
+    const seeds = 18;
+    const goldenAngle = 2.3999632;
+    ctx.fillStyle = shadeHex(stm, 0.65, 0.68);
+    for (let s = 0; s < seeds; s++) {
+      const sr = discR * 0.84 * Math.sqrt((s + 0.5) / seeds);
+      const sa = s * goldenAngle;
+      ctx.beginPath();
+      ctx.arc(Math.cos(sa) * sr, Math.sin(sa) * sr, Math.max(0.7, discR * 0.11), 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (style === 'lotus') {
     const outerCount = 7;
-    ctx.fillStyle = palette.flower;
+    // Outer sepals & back petals
     for (let i = 0; i < outerCount; i++) {
       ctx.save();
       ctx.rotate((i / outerCount) * Math.PI * 2);
+      const grad = ctx.createLinearGradient(0, 0, radius * 1.2, 0);
+      grad.addColorStop(0, shadeHex(fl, 0.55));
+      grad.addColorStop(0.55, fl);
+      grad.addColorStop(1, mixHex(fl, det, 0.45));
+      ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(radius * 0.45, -radius * 0.4, radius * 1.15, 0);
-      ctx.quadraticCurveTo(radius * 0.45, radius * 0.4, 0, 0);
+      ctx.bezierCurveTo(radius * 0.36, -radius * 0.44, radius * 0.88, -radius * 0.34, radius * 1.22, 0);
+      ctx.bezierCurveTo(radius * 0.88, radius * 0.34, radius * 0.36, radius * 0.44, 0, 0);
       ctx.fill();
+
+      ctx.strokeStyle = mixHex(fl, det, 0.6, 0.45);
+      ctx.lineWidth = Math.max(0.6, radius * 0.035);
+      ctx.beginPath();
+      ctx.moveTo(radius * 0.14, 0);
+      ctx.lineTo(radius * 1.06, 0);
+      ctx.stroke();
       ctx.restore();
     }
-    ctx.fillStyle = palette.flowerDetail;
+
+    // Inner cupped petals
     for (let i = 0; i < outerCount; i++) {
       ctx.save();
       ctx.rotate(((i + 0.5) / outerCount) * Math.PI * 2);
+      const grad = ctx.createLinearGradient(0, 0, radius * 0.86, 0);
+      grad.addColorStop(0, shadeHex(fl, 0.65));
+      grad.addColorStop(0.5, det);
+      grad.addColorStop(1, mixHex(det, '#ffffff', 0.35));
+      ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(radius * 0.3, -radius * 0.22, radius * 0.72, 0);
-      ctx.quadraticCurveTo(radius * 0.3, radius * 0.22, 0, 0);
+      ctx.bezierCurveTo(radius * 0.25, -radius * 0.28, radius * 0.62, -radius * 0.22, radius * 0.84, 0);
+      ctx.bezierCurveTo(radius * 0.62, radius * 0.22, radius * 0.25, radius * 0.28, 0, 0);
       ctx.fill();
+
+      ctx.strokeStyle = shadeHex(fl, 0.5, 0.3);
+      ctx.lineWidth = Math.max(0.6, radius * 0.028);
+      ctx.stroke();
       ctx.restore();
     }
+
+    // Stamen crown & seed pod
+    ctx.strokeStyle = mixHex(det, '#ffffff', 0.4, 0.85);
+    ctx.lineWidth = Math.max(0.7, radius * 0.04);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * radius * 0.1, Math.sin(a) * radius * 0.1);
+      ctx.lineTo(Math.cos(a) * radius * 0.32, Math.sin(a) * radius * 0.32);
+      ctx.stroke();
+      ctx.fillStyle = det;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * radius * 0.34, Math.sin(a) * radius * 0.34, Math.max(0.8, radius * 0.05), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = shadeHex(stm, 0.85);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.15, 0, Math.PI * 2);
+    ctx.fill();
   } else if (style === 'wildflower') {
     const count = 5;
-    ctx.fillStyle = palette.flower;
     for (let i = 0; i < count; i++) {
       ctx.save();
       ctx.rotate((i / count) * Math.PI * 2);
+      const grad = ctx.createRadialGradient(radius * 0.15, 0, radius * 0.05, radius * 0.55, 0, radius * 0.95);
+      grad.addColorStop(0, shadeHex(fl, 0.48));
+      grad.addColorStop(0.55, fl);
+      grad.addColorStop(1, mixHex(fl, det, 0.45));
+      ctx.fillStyle = grad;
+
+      // Heart-notched ruffled wildflower petal
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.bezierCurveTo(radius * 0.4, -radius * 0.55, radius * 1.05, -radius * 0.45, radius * 1.05, 0);
-      ctx.bezierCurveTo(radius * 1.05, radius * 0.45, radius * 0.4, radius * 0.55, 0, 0);
+      ctx.bezierCurveTo(radius * 0.32, -radius * 0.58, radius * 1.04, -radius * 0.54, radius * 1.08, -radius * 0.12);
+      ctx.quadraticCurveTo(radius * 0.94, 0, radius * 1.08, radius * 0.12);
+      ctx.bezierCurveTo(radius * 1.04, radius * 0.54, radius * 0.32, radius * 0.58, 0, 0);
       ctx.fill();
+
+      // Delicate translucent petal veins
+      ctx.strokeStyle = shadeHex(fl, 0.42, 0.32);
+      ctx.lineWidth = Math.max(0.6, radius * 0.028);
+      for (const vy of [-0.18, 0, 0.18]) {
+        ctx.beginPath();
+        ctx.moveTo(radius * 0.14, 0);
+        ctx.quadraticCurveTo(radius * 0.55, radius * vy * 0.7, radius * 0.88, radius * vy);
+        ctx.stroke();
+      }
       ctx.restore();
     }
-    ctx.strokeStyle = palette.flowerDetail;
-    ctx.lineWidth = Math.max(1, radius * 0.08);
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + 0.3;
+
+    // Center pistil & radiating pollen stamens
+    ctx.fillStyle = shadeHex(stm, 0.65);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = mixHex(det, '#ffffff', 0.35, 0.9);
+    ctx.lineWidth = Math.max(0.8, radius * 0.045);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.2;
+      const tipX = Math.cos(a) * radius * 0.44;
+      const tipY = Math.sin(a) * radius * 0.44;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(a) * radius * 0.48, Math.sin(a) * radius * 0.48);
+      ctx.quadraticCurveTo(Math.cos(a + 0.2) * radius * 0.25, Math.sin(a + 0.2) * radius * 0.25, tipX, tipY);
       ctx.stroke();
-      ctx.fillStyle = palette.flowerDetail;
+
+      ctx.fillStyle = det;
       ctx.beginPath();
-      ctx.arc(Math.cos(a) * radius * 0.5, Math.sin(a) * radius * 0.5, radius * 0.09, 0, Math.PI * 2);
+      ctx.arc(tipX, tipY, Math.max(1, radius * 0.068), 0, Math.PI * 2);
       ctx.fill();
     }
   } else {
-    // Classic Rose
-    ctx.fillStyle = palette.flower;
-    ctx.beginPath();
-    for (let i = 0; i < petals; i++) {
-      const a1 = (i / petals) * Math.PI * 2;
-      const a2 = ((i + 0.5) / petals) * Math.PI * 2;
-      const a3 = ((i + 1) / petals) * Math.PI * 2;
-      const rOuter = radius * (1 + 0.12 * Math.sin(i * 2.1));
-      const rInner = radius * 0.72;
-      const px = Math.cos(a1) * rInner;
-      const py = Math.sin(a1) * rInner;
-      const cx = Math.cos(a2) * rOuter * 1.18;
-      const cy = Math.sin(a2) * rOuter * 1.18;
-      const nx = Math.cos(a3) * rInner;
-      const ny = Math.sin(a3) * rInner;
-      if (i === 0) ctx.moveTo(px, py);
-      ctx.quadraticCurveTo(cx, cy, nx, ny);
+    // Realistic Multi-Layered Botanical Rose
+    // 1) Calyx green sepal tips peeking behind outer petals
+    ctx.fillStyle = shadeHex(stm, 0.88, 0.9);
+    for (let i = 0; i < 5; i++) {
+      ctx.save();
+      ctx.rotate((i / 5) * Math.PI * 2 + 0.32);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(radius * 0.6, -radius * 0.18, radius * 1.14, 0);
+      ctx.quadraticCurveTo(radius * 0.6, radius * 0.18, 0, 0);
+      ctx.fill();
+      ctx.restore();
     }
-    ctx.closePath();
+
+    // 2) Layered overlapping cupped petal rings (outer -> middle -> inner)
+    const rings = [
+      { count: Math.max(5, petals - 1), rScale: 1.06, width: 0.72, rot: 0, baseShade: 0.56, rimMix: 0.28 },
+      { count: 5, rScale: 0.78, width: 0.68, rot: 0.42, baseShade: 0.46, rimMix: 0.42 },
+      { count: 4, rScale: 0.52, width: 0.64, rot: 0.85, baseShade: 0.36, rimMix: 0.58 }
+    ];
+
+    for (const ring of rings) {
+      const rr = radius * ring.rScale;
+      // Soft inner cup shadow underneath each successive ring
+      const cupShadow = ctx.createRadialGradient(0, 0, rr * 0.15, 0, 0, rr * 0.85);
+      cupShadow.addColorStop(0, shadeHex(fl, 0.25, 0.45));
+      cupShadow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = cupShadow;
+      ctx.beginPath();
+      ctx.arc(0, 0, rr * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let i = 0; i < ring.count; i++) {
+        ctx.save();
+        ctx.rotate(ring.rot + (i / ring.count) * Math.PI * 2);
+        const w = rr * ring.width;
+        const grad = ctx.createRadialGradient(rr * 0.1, 0, rr * 0.08, rr * 0.45, 0, rr * 1.05);
+        grad.addColorStop(0, shadeHex(fl, ring.baseShade));
+        grad.addColorStop(0.62, fl);
+        grad.addColorStop(1, mixHex(fl, det, ring.rimMix));
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(rr * 0.28, -w * 0.95, rr * 0.98, -w * 0.82, rr * 1.02, 0);
+        ctx.bezierCurveTo(rr * 0.98, w * 0.82, rr * 0.28, w * 0.95, 0, 0);
+        ctx.fill();
+
+        // Delicate rim highlight + subtle crease shadow for folded-petal depth
+        ctx.strokeStyle = mixHex(fl, det, Math.min(0.85, ring.rimMix + 0.25), 0.55);
+        ctx.lineWidth = Math.max(0.6, radius * 0.032);
+        ctx.beginPath();
+        ctx.moveTo(rr * 0.62, -w * 0.58);
+        ctx.quadraticCurveTo(rr * 1.06, 0, rr * 0.62, w * 0.58);
+        ctx.stroke();
+
+        ctx.strokeStyle = shadeHex(fl, 0.35, 0.35);
+        ctx.lineWidth = Math.max(0.6, radius * 0.025);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(rr * 0.28, w * 0.95, rr * 0.98, w * 0.82, rr * 1.02, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 3) Tight inner rosebud center folds
+    const coreGrad = ctx.createRadialGradient(-radius * 0.04, -radius * 0.04, 0, 0, 0, radius * 0.28);
+    coreGrad.addColorStop(0, shadeHex(fl, 0.28));
+    coreGrad.addColorStop(0.7, shadeHex(fl, 0.48));
+    coreGrad.addColorStop(1, fl);
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.26, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = palette.flowerDetail;
-    ctx.lineWidth = Math.max(1, radius * 0.085);
+    ctx.strokeStyle = mixHex(fl, det, 0.78, 0.85);
+    ctx.lineWidth = Math.max(0.8, radius * 0.048);
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    const turns = 2.6;
-    const steps = 42;
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps;
-      const theta = t * Math.PI * 2 * turns;
-      const r = t * radius * 0.72;
-      const sx = Math.cos(theta) * r;
-      const sy = Math.sin(theta) * r;
-      if (s === 0) ctx.moveTo(sx, sy);
-      else ctx.lineTo(sx, sy);
+    for (let s = 0; s < 3; s++) {
+      const a0 = s * 2.1;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * (0.09 + s * 0.055), a0, a0 + 2.2);
+      ctx.stroke();
     }
-    ctx.stroke();
   }
 
   ctx.restore();
@@ -265,20 +479,48 @@ function drawLeaf(ctx, x, y, angle, size, palette, alpha = 1) {
   ctx.rotate(angle);
   ctx.globalAlpha = alpha;
 
-  ctx.fillStyle = palette.stem;
+  const stm = palette.stem;
+  // Upper sunlit half of leaf blade
+  const upperGrad = ctx.createLinearGradient(0, -size * 0.4, size, 0);
+  upperGrad.addColorStop(0, shadeHex(stm, 0.85));
+  upperGrad.addColorStop(0.6, mixHex(stm, '#ffffff', 0.16));
+  upperGrad.addColorStop(1, mixHex(stm, palette.flowerDetail, 0.14));
+  ctx.fillStyle = upperGrad;
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.quadraticCurveTo(size * 0.45, -size * 0.42, size, 0);
-  ctx.quadraticCurveTo(size * 0.45, size * 0.42, 0, 0);
+  ctx.bezierCurveTo(size * 0.32, -size * 0.44, size * 0.72, -size * 0.3, size, 0);
+  ctx.quadraticCurveTo(size * 0.5, size * 0.04, 0, 0);
   ctx.fill();
 
-  ctx.strokeStyle = palette.bg;
-  ctx.lineWidth = Math.max(0.8, size * 0.06);
-  ctx.globalAlpha = alpha * 0.35;
+  // Lower shaded half of leaf blade for folded 3D depth
+  ctx.fillStyle = shadeHex(stm, 0.74);
   ctx.beginPath();
-  ctx.moveTo(size * 0.12, 0);
-  ctx.lineTo(size * 0.82, 0);
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(size * 0.5, size * 0.04, size, 0);
+  ctx.bezierCurveTo(size * 0.72, size * 0.32, size * 0.32, size * 0.42, 0, 0);
+  ctx.fill();
+
+  // Curved midrib + delicate lateral veins
+  ctx.strokeStyle = mixHex(stm, palette.bg, 0.38, 0.48);
+  ctx.lineWidth = Math.max(0.7, size * 0.048);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(size * 0.06, 0);
+  ctx.quadraticCurveTo(size * 0.5, size * 0.04, size * 0.88, 0);
   ctx.stroke();
+
+  if (size > 8) {
+    ctx.lineWidth = Math.max(0.5, size * 0.028);
+    for (const vt of [0.28, 0.48, 0.68]) {
+      const vx = size * vt;
+      ctx.beginPath();
+      ctx.moveTo(vx, 0);
+      ctx.lineTo(vx + size * 0.14, -size * 0.18 * (1 - vt * 0.4));
+      ctx.moveTo(vx, 0);
+      ctx.lineTo(vx + size * 0.14, size * 0.18 * (1 - vt * 0.4));
+      ctx.stroke();
+    }
+  }
 
   ctx.restore();
 }
@@ -362,6 +604,7 @@ export function renderGardenScene(ctx, width, height, state) {
     transparentBg = false,
     centerYRatio = 0.54,
     fontScale = 1,
+    maxFontSize = Infinity,
     placeholderText = ''
   } = state;
 
@@ -375,7 +618,7 @@ export function renderGardenScene(ctx, width, height, state) {
 
   const maxContentWidth = width * 0.84;
   const baseFontSize = Math.min(height * 0.28, width * 0.18, maxContentWidth / Math.max(2.6, count * 0.72));
-  const fontSize = Math.max(28, baseFontSize * fontScale);
+  const fontSize = Math.min(maxFontSize, Math.max(24, baseFontSize * fontScale));
 
   ctx.save();
   ctx.font = `700 ${fontSize}px "Playfair Display", Georgia, serif`;
@@ -521,8 +764,9 @@ export function renderGardenScene(ctx, width, height, state) {
       };
 
       ctx.save();
+      const stemW = Math.max(1.5, stem.thickness * scale * (1 - witherVal * 0.4));
       ctx.strokeStyle = palette.stem;
-      ctx.lineWidth = Math.max(1.5, stem.thickness * scale * (1 - witherVal * 0.4));
+      ctx.lineWidth = stemW;
       ctx.lineCap = 'round';
       ctx.globalAlpha = alpha;
       ctx.beginPath();
@@ -533,6 +777,11 @@ export function renderGardenScene(ctx, width, height, state) {
         if (k === 0) ctx.moveTo(pt.x, pt.y);
         else ctx.lineTo(pt.x, pt.y);
       }
+      ctx.stroke();
+
+      // Subtle sunlit rib along upper stem curve for volumetric depth
+      ctx.strokeStyle = mixHex(palette.stem, '#ffffff', 0.28, 0.35);
+      ctx.lineWidth = Math.max(0.6, stemW * 0.36);
       ctx.stroke();
       ctx.restore();
 

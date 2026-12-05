@@ -247,8 +247,9 @@ export function renderPosterFrame(ctx, items, palette, flowerStyle, motion, loop
     motion: useItemGrowth && motion.id === 'reveal-bloom' ? null : motion,
     loopProgress,
     transparentBg: hasPortrait,
-    centerYRatio: hasPortrait ? 0.785 : 0.54,
-    fontScale: hasPortrait ? 0.56 : 1
+    centerYRatio: hasPortrait ? 0.8 : 0.54,
+    fontScale: hasPortrait ? 0.56 : 1,
+    maxFontSize: hasPortrait ? 92 : Infinity
   });
 }
 
