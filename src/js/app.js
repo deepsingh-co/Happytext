@@ -1449,7 +1449,7 @@ function tick(now) {
 applyPaletteTokens(state.palette);
 renderFlowerControls();
 renderPaletteControls();
-renderMotionControls();
+selectMotion(MOTION_PRESETS[0].id);
 renderAnimationsShowcase();
 syncInputValues('');
 resizeTypeCanvas();

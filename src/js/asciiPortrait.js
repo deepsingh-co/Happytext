@@ -481,7 +481,7 @@ export class AsciiPortraitEngine {
     }
 
     // Backdrop grid covering the whole viewport
-    this.bg.h = Math.max(12, Math.min(18, cellH * 2.4));
+    this.bg.h = Math.max(16, Math.min(22, cellH * 3.0));
     this.bg.w = this.bg.h * CHAR_ASPECT;
     this.bg.cols = Math.ceil(width / this.bg.w);
     this.bg.rows = Math.ceil(height / this.bg.h);
@@ -874,9 +874,11 @@ export class AsciiPortraitEngine {
     const glowing = [];
 
     if (asciiLayerAlpha > 0) {
-      lctx.font = `600 ${cellH * 1.02}px ${FONT}`;
-      lctx.textBaseline = 'top';
-      let lastStyle = '';
+      lctx.font = `600 ${cellH * 1.16}px ${FONT}`;
+      lctx.textBaseline = 'middle';
+      let lastColor = '';
+      let lastAlpha = -1;
+      const halfH = cellH * 0.52;
 
       for (const cell of this.cells) {
         const p = (t - cell.delay) / 0.65;
@@ -890,7 +892,7 @@ export class AsciiPortraitEngine {
         }
 
         let x = offsetX + cell.c * cellW;
-        let y = offsetY + cell.r * cellH;
+        let y = offsetY + cell.r * cellH + halfH;
         let glow = 0;
 
         const lower = smooth(0.45, 1, cell.body);
@@ -968,11 +970,14 @@ export class AsciiPortraitEngine {
           glow = Math.max(glow, 0.55);
         }
 
-        if (ch === ' ') continue;
-        if (color + alpha !== lastStyle) {
+        if (ch === ' ' || alpha < 0.02) continue;
+        if (color !== lastColor) {
           lctx.fillStyle = color;
+          lastColor = color;
+        }
+        if (Math.abs(alpha - lastAlpha) > 0.02) {
           lctx.globalAlpha = alpha;
-          lastStyle = color + alpha;
+          lastAlpha = alpha;
         }
         lctx.fillText(ch, x, y);
         if (glow > 0.03) glowing.push(ch, x, y, glow * cell.fade);

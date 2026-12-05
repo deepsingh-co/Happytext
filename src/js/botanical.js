@@ -407,11 +407,11 @@ export function renderGardenScene(ctx, width, height, state) {
         if (p < 0.62) {
           globalTextAlpha = clamp(p / 0.14, 0, 1);
           globalGrowthMult = easeOutCubic(p / 0.62);
-        } else if (p < 0.86) {
+        } else if (p < 0.88) {
           globalTextAlpha = 1;
           globalGrowthMult = 1;
         } else {
-          const fadeOut = 1 - easeOutCubic((p - 0.86) / 0.14);
+          const fadeOut = 1 - easeOutCubic((p - 0.88) / 0.12);
           globalTextAlpha = fadeOut;
           globalGrowthMult = fadeOut;
         }

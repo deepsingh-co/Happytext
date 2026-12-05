@@ -198,12 +198,13 @@ export function renderPosterFrame(ctx, items, palette, flowerStyle, motion, loop
       introZoomScale = 0.45;
       if (loopProgress < 0.62) {
         fixedTimeSec = (loopProgress / 0.62) * 4.4;
-      } else if (loopProgress < 0.86) {
-        fixedTimeSec = 4.4 + ((loopProgress - 0.62) / 0.24) * 1.4;
+      } else if (loopProgress < 0.88) {
+        fixedTimeSec = 4.4 + ((loopProgress - 0.62) / 0.26) * 1.4;
       } else {
-        const fade = 1 - Math.pow((loopProgress - 0.86) / 0.14, 2);
-        fixedTimeSec = 5.8 + ((loopProgress - 0.86) / 0.14) * 0.6;
-        opacityMult = Math.max(0, fade);
+        const u = Math.max(0, Math.min(1, (loopProgress - 0.88) / 0.12));
+        const fade = Math.pow(1 - u, 3);
+        fixedTimeSec = 5.8 + u * 0.5;
+        opacityMult = fade;
       }
     } else if (motion.id === 'grow-wither') {
       introZoomScale = 0.35;
@@ -320,13 +321,15 @@ export async function exportPosterVideoLoop(items, palette, flowerStyle, motion,
   recorder.start();
 
   for (let f = 0; f < totalFrames; f++) {
+    const t0 = performance.now();
     const p = f / totalFrames;
     renderPosterFrame(ctx, items, palette, flowerStyle, motion, p, portraitEngine);
     if (canRequestFrame) {
       videoTrack.requestFrame();
     }
     if (onProgress) onProgress((f + 1) / totalFrames, `Recording video (${Math.round(((f + 1) / totalFrames) * 100)}%)`);
-    await new Promise((r) => setTimeout(r, frameIntervalMs));
+    const waitMs = Math.max(4, frameIntervalMs - (performance.now() - t0));
+    await new Promise((r) => setTimeout(r, waitMs));
   }
 
   await new Promise((r) => setTimeout(r, 120));
