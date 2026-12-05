@@ -6,8 +6,24 @@ import {
   exportGardenSVG,
   generateGardenSVG,
   exportPosterFramesZip,
-  exportPosterVideoLoop
+  exportPosterVideoLoop,
+  renderPosterFrame
 } from './exporter.js';
+import { AsciiPortraitEngine, DEFAULT_PORTRAIT_SETTINGS } from './asciiPortrait.js';
+import {
+  discoverUploadsFolder,
+  loadLocalUploads,
+  filesToUploadItems,
+  extractDroppedImageFiles,
+  deleteLocalUpload,
+  clearAllLocalUploads,
+  loadHtmlImage,
+  saveCalibration,
+  saveLocalUpload
+} from './uploadStore.js';
+
+const typePortrait = new AsciiPortraitEngine();
+const posterPortrait = new AsciiPortraitEngine();
 
 const state = {
   mode: 'type', // 'type' | 'poster' | 'animations'
@@ -22,7 +38,7 @@ const state = {
   butterfly: {
     active: true,
     x: 0.25,
-    y: 0.36,
+    y: 0.62,
     vx: 0.04,
     vy: 0.015,
     angle: 0.2,
@@ -30,7 +46,18 @@ const state = {
     shooed: false
   },
   isExporting: false,
-  animCards: []
+  animCards: [],
+  // Showcase & Portrait State
+  folderItems: [],
+  localItems: [],
+  gallery: [],
+  activeGalleryIndex: -1,
+  portraitHidden: false,
+  uploadPanelOpen: false,
+  inkMode: 'auto',
+  autoCycle: false,
+  autoCycleTimer: null,
+  posterIncludePortrait: true
 };
 
 // DOM Elements
@@ -51,6 +78,9 @@ const copyCodeBtn = document.getElementById('copy-code-btn');
 const copyHintEl = document.getElementById('copy-hint');
 const seedDemoBtn = document.getElementById('seed-demo-btn');
 
+const typeNameInput = document.getElementById('type-name-input');
+const nameClearBtn = document.getElementById('name-clear-btn');
+
 const typeFlowerBar = document.getElementById('type-flower-bar');
 const posterFlowerGrid = document.getElementById('poster-flower-grid');
 const typePaletteBar = document.getElementById('type-palette-bar');
@@ -59,6 +89,8 @@ const motionList = document.getElementById('motion-list');
 const posterMeta = document.getElementById('poster-meta');
 const posterWordsInput = document.getElementById('poster-words-input');
 const posterRegrowBtn = document.getElementById('poster-regrow-btn');
+const posterPortraitBlock = document.getElementById('poster-portrait-block');
+const posterPortraitToggle = document.getElementById('poster-portrait-toggle');
 
 const animationsGrid = document.getElementById('animations-grid');
 const animationsBackBtn = document.getElementById('animations-back-btn');
@@ -75,26 +107,107 @@ const tapToTypeBtn = document.getElementById('tap-to-type-btn');
 const mobileInput = document.getElementById('mobile-type-input');
 const toastEl = document.getElementById('toast');
 
+// Upload & Portrait UI Elements
+const uploadToggleBtn = document.getElementById('upload-toggle-btn');
+const uploadCountBadge = document.getElementById('upload-count-badge');
+const uploadPanel = document.getElementById('upload-panel');
+const uploadCloseBtn = document.getElementById('upload-close-btn');
+const uploadFileInput = document.getElementById('upload-file-input');
+const uploadFolderInput = document.getElementById('upload-folder-input');
+const uploadGallery = document.getElementById('upload-gallery');
+const refreshFolderBtn = document.getElementById('refresh-folder-btn');
+const clearUploadsBtn = document.getElementById('clear-uploads-btn');
+
+const portraitQuickBar = document.getElementById('portrait-quick-bar');
+const portraitPrevBtn = document.getElementById('portrait-prev-btn');
+const portraitActiveName = document.getElementById('portrait-active-name');
+const portraitNextBtn = document.getElementById('portrait-next-btn');
+const portraitCycleBtn = document.getElementById('portrait-cycle-btn');
+const portraitCalibQuickBtn = document.getElementById('portrait-calib-quick-btn');
+const portraitHideBtn = document.getElementById('portrait-hide-btn');
+
+const portraitControls = document.getElementById('portrait-controls');
+const calibStartBtn = document.getElementById('calib-start-btn');
+const portraitReplayBtn = document.getElementById('portrait-replay-btn');
+const portraitDebugBtn = document.getElementById('portrait-debug-btn');
+const inkPillBtns = Array.from(document.querySelectorAll('.ink-pill'));
+const slideshowToggleRow = document.getElementById('slideshow-toggle-row');
+const slideshowToggleInput = document.getElementById('slideshow-toggle-input');
+
+const calibBanner = document.getElementById('calib-banner');
+const dropOverlay = document.getElementById('drop-overlay');
+
 let toastTimer = null;
 function showToast(msg) {
   toastEl.textContent = msg;
   toastEl.classList.add('is-visible');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 2200);
+  toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 2400);
 }
 
 function getWord() {
   return state.items.map((it) => it.char).join('');
 }
 
+function sanitizeWord(raw) {
+  return (raw || '').toUpperCase().replace(/[^A-Z0-9 \-.,!&?]/g, '').slice(0, 24);
+}
+
+function syncInputValues(word) {
+  if (document.activeElement !== typeNameInput) {
+    typeNameInput.value = word;
+  } else if (typeNameInput.value.toUpperCase() !== word) {
+    typeNameInput.value = word;
+  }
+  if (document.activeElement !== posterWordsInput) {
+    posterWordsInput.value = word;
+  }
+  nameClearBtn.classList.toggle('is-hidden', word.length === 0);
+}
+
 function setWord(word, immediate = false) {
-  const clean = (word || '').toUpperCase().slice(0, 24);
+  const clean = sanitizeWord(word);
   state.items = Array.from(clean).map((ch, idx) => {
     const item = buildCharBotanicals(ch, idx, state.seedBase);
     if (immediate) item.growth = 1;
     return item;
   });
-  posterWordsInput.value = clean;
+  syncInputValues(clean);
+}
+
+function syncWordAnimated(rawWord) {
+  const clean = sanitizeWord(rawWord);
+  const chars = Array.from(clean);
+  const prev = state.items;
+
+  // Preserve matching prefix characters so existing blooms do not jump or regrow unnecessarily
+  let prefix = 0;
+  while (prefix < prev.length && prefix < chars.length && prev[prefix].char === chars[prefix]) {
+    prefix++;
+  }
+
+  for (let i = prev.length - 1; i >= prefix; i--) {
+    const removed = prev[i];
+    if (removed.char !== ' ') {
+      removed.wither = 0.05;
+      state.witheringItems.push(removed);
+    }
+  }
+
+  const nextItems = prev.slice(0, prefix);
+  for (let i = prefix; i < chars.length; i++) {
+    nextItems.push(buildCharBotanicals(chars[i], i, state.seedBase));
+  }
+  state.items = nextItems;
+  syncInputValues(clean);
+
+  if (chars.length > prev.length && !state.butterfly.active && Math.random() > 0.65) {
+    state.butterfly.active = true;
+    state.butterfly.shooed = false;
+    state.butterfly.alpha = 1;
+    state.butterfly.x = 0.12;
+    state.butterfly.y = typePortrait.hasImage() ? 0.64 : 0.34 + Math.random() * 0.15;
+  }
 }
 
 function appendChar(ch) {
@@ -105,14 +218,14 @@ function appendChar(ch) {
   const upper = ch.toUpperCase();
   const item = buildCharBotanicals(upper, state.items.length, state.seedBase);
   state.items.push(item);
-  posterWordsInput.value = getWord();
+  syncInputValues(getWord());
 
   if (!state.butterfly.active && Math.random() > 0.65) {
     state.butterfly.active = true;
     state.butterfly.shooed = false;
     state.butterfly.alpha = 1;
     state.butterfly.x = 0.12;
-    state.butterfly.y = 0.34 + Math.random() * 0.15;
+    state.butterfly.y = typePortrait.hasImage() ? 0.64 : 0.34 + Math.random() * 0.15;
   }
 }
 
@@ -120,6 +233,8 @@ function cutGarden() {
   if (state.items.length === 0) return;
   const w = typeCanvas.clientWidth || window.innerWidth;
   const h = typeCanvas.clientHeight || window.innerHeight;
+  const hasPortrait = typePortrait.hasImage();
+  const baseY = h * (hasPortrait ? 0.72 : 0.45);
 
   state.items.forEach((item) => {
     item.stems.forEach((stem) => {
@@ -127,7 +242,7 @@ function cutGarden() {
       for (let k = 0; k < 2; k++) {
         state.particles.push({
           x: (item.lastX || w / 2) + (Math.random() - 0.5) * 60,
-          y: h * 0.45 + (Math.random() - 0.5) * 60,
+          y: baseY + (Math.random() - 0.5) * 50,
           vx: (Math.random() - 0.5) * 90,
           vy: -30 + Math.random() * 60,
           rot: Math.random() * Math.PI * 2,
@@ -148,24 +263,31 @@ function cutGarden() {
 function witherLastChar() {
   if (state.items.length === 0) return;
   const removed = state.items.pop();
-  removed.wither = 0.05;
-  state.witheringItems.push(removed);
-  posterWordsInput.value = getWord();
+  if (removed.char !== ' ') {
+    removed.wither = 0.05;
+    state.witheringItems.push(removed);
+  }
+  syncInputValues(getWord());
 
   const w = typeCanvas.clientWidth || window.innerWidth;
   const h = typeCanvas.clientHeight || window.innerHeight;
-  for (let k = 0; k < 8; k++) {
-    state.particles.push({
-      x: (removed.lastX || w / 2) + (Math.random() - 0.5) * 40,
-      y: h * 0.48 + (Math.random() - 0.5) * 50,
-      vx: (Math.random() - 0.5) * 60,
-      vy: 15 + Math.random() * 45,
-      rot: Math.random() * Math.PI * 2,
-      vrot: (Math.random() - 0.5) * 4,
-      size: 3 + Math.random() * 4,
-      color: state.palette.flower,
-      life: 1
-    });
+  const hasPortrait = typePortrait.hasImage();
+  const baseY = h * (hasPortrait ? 0.74 : 0.48);
+
+  if (removed.char !== ' ') {
+    for (let k = 0; k < 8; k++) {
+      state.particles.push({
+        x: (removed.lastX || w / 2) + (Math.random() - 0.5) * 40,
+        y: baseY + (Math.random() - 0.5) * 45,
+        vx: (Math.random() - 0.5) * 60,
+        vy: 15 + Math.random() * 45,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 4,
+        size: 3 + Math.random() * 4,
+        color: state.palette.flower,
+        life: 1
+      });
+    }
   }
 }
 
@@ -173,23 +295,421 @@ function clearGarden() {
   state.items = [];
   state.witheringItems = [];
   state.particles = [];
-  posterWordsInput.value = '';
+  syncInputValues('');
 }
 
 function regrowGarden() {
   state.seedBase = Math.floor(Math.random() * 100000) + 1;
-  const current = getWord() || 'BLOOM';
-  setWord(current, false);
+  const current = getWord();
+  if (current) {
+    setWord(current, false);
+  } else if (state.mode !== 'type') {
+    setWord('BLOOM', false);
+  }
   state.butterfly.active = true;
   state.butterfly.shooed = false;
   state.butterfly.alpha = 1;
+  if (typePortrait.hasImage()) {
+    typePortrait.replay();
+  }
 }
+
+// ---------- Portrait & Upload Showcase Logic ----------
+
+function getTypePortraitStage(w, h) {
+  const topPad = Math.min(68, Math.max(48, h * 0.09));
+  const stageH = Math.max(200, h * 0.62);
+  return { x: 0, y: topPad, w, h: stageH };
+}
+
+function buildTypePortrait() {
+  if (!typePortrait.hasImage()) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  typePortrait.build(w, h, getTypePortraitStage(w, h), dpr, state.palette);
+}
+
+function buildPosterPortrait() {
+  if (!posterPortrait.hasImage()) return;
+  posterPortrait.build(1080, 1080, { x: 0, y: 24, w: 1080, h: 685 }, 1, state.palette);
+}
+
+function getActiveGalleryItem() {
+  if (state.activeGalleryIndex < 0 || state.activeGalleryIndex >= state.gallery.length) {
+    return null;
+  }
+  return state.gallery[state.activeGalleryIndex];
+}
+
+function updateUploadUI() {
+  const count = state.gallery.length;
+  uploadCountBadge.textContent = String(count);
+  uploadCountBadge.classList.toggle('is-hidden', count === 0);
+  clearUploadsBtn.classList.toggle('is-hidden', state.localItems.length === 0);
+
+  const activeItem = getActiveGalleryItem();
+  const portraitActive = Boolean(activeItem && !state.portraitHidden && typePortrait.hasImage());
+
+  portraitControls.classList.toggle('is-hidden', !portraitActive);
+  portraitQuickBar.classList.toggle('is-hidden', !portraitActive || state.mode !== 'type');
+  posterPortraitBlock.classList.toggle('is-hidden', !portraitActive);
+
+  if (portraitActive) {
+    portraitActiveName.textContent = activeItem.label;
+    const multi = count > 1;
+    portraitPrevBtn.classList.toggle('is-hidden', !multi);
+    portraitNextBtn.classList.toggle('is-hidden', !multi);
+    portraitCycleBtn.classList.toggle('is-hidden', !multi);
+    slideshowToggleRow.classList.toggle('is-hidden', !multi);
+    portraitCycleBtn.classList.toggle('is-active', state.autoCycle);
+    slideshowToggleInput.checked = state.autoCycle;
+    portraitDebugBtn.classList.toggle('is-active', typePortrait.debug);
+  }
+
+  renderUploadGallery();
+}
+
+function renderUploadGallery() {
+  uploadGallery.innerHTML = '';
+  if (state.gallery.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'upload-empty';
+    empty.innerHTML =
+      'No images yet.<br />Click <b>Upload Image</b> / <b>Upload Folder</b>, drop files anywhere, or add photos to <code>uploads/</code>.';
+    uploadGallery.appendChild(empty);
+    return;
+  }
+
+  state.gallery.forEach((item, idx) => {
+    const isActive = idx === state.activeGalleryIndex && !state.portraitHidden;
+    const card = document.createElement('div');
+    card.className = `gallery-card${isActive ? ' is-active' : ''}`;
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
+
+    const img = document.createElement('img');
+    img.className = 'gallery-thumb';
+    img.src = item.src;
+    img.alt = item.label;
+    img.loading = 'lazy';
+
+    const meta = document.createElement('div');
+    meta.className = 'gallery-meta';
+
+    const label = document.createElement('span');
+    label.className = 'gallery-label';
+    label.textContent = item.label;
+
+    const srcBadge = document.createElement('span');
+    srcBadge.className = 'gallery-source';
+    srcBadge.textContent = item.source === 'folder' ? 'uploads/' : 'local';
+
+    meta.appendChild(label);
+    meta.appendChild(srcBadge);
+    card.appendChild(img);
+    card.appendChild(meta);
+
+    if (item.source === 'upload') {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'gallery-delete-btn';
+      delBtn.title = 'Remove uploaded photo';
+      delBtn.setAttribute('aria-label', `Remove ${item.label}`);
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await removeLocalItem(item.id);
+      });
+      card.appendChild(delBtn);
+    }
+
+    const onSelect = () => {
+      state.portraitHidden = false;
+      selectGalleryItem(idx);
+    };
+    card.addEventListener('click', onSelect);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onSelect();
+      }
+    });
+
+    uploadGallery.appendChild(card);
+  });
+}
+
+function rebuildGallery(keepActiveId = null) {
+  state.gallery = [...state.folderItems, ...state.localItems];
+  if (state.gallery.length === 0) {
+    state.activeGalleryIndex = -1;
+    typePortrait.clearImage();
+    posterPortrait.clearImage();
+    stopAutoCycle();
+    updateUploadUI();
+    return;
+  }
+
+  if (keepActiveId) {
+    const foundIdx = state.gallery.findIndex((it) => it.id === keepActiveId);
+    if (foundIdx >= 0) {
+      state.activeGalleryIndex = foundIdx;
+      updateUploadUI();
+      return;
+    }
+  }
+
+  if (state.activeGalleryIndex >= state.gallery.length) {
+    state.activeGalleryIndex = 0;
+  }
+  updateUploadUI();
+}
+
+async function selectGalleryItem(index, { replayReveal = true, silent = false } = {}) {
+  if (index < 0 || index >= state.gallery.length) return;
+  const item = state.gallery[index];
+  state.activeGalleryIndex = index;
+  state.portraitHidden = false;
+  cancelCalib();
+
+  try {
+    const img = await loadHtmlImage(item.src);
+    const settings = item.settings || DEFAULT_PORTRAIT_SETTINGS;
+    typePortrait.setImage(img, item.src, settings, { replayReveal });
+    posterPortrait.setImage(img, item.src, settings, { replayReveal: false });
+    buildTypePortrait();
+    buildPosterPortrait();
+    updateUploadUI();
+
+    if (!silent) {
+      const hasEyes = Array.isArray(settings.eyes) && settings.eyes.length > 0;
+      showToast(
+        hasEyes
+          ? `Showcasing: ${item.label}`
+          : `Showcasing: ${item.label} · Click "Eyes" to enable blinking`
+      );
+    }
+  } catch {
+    showToast(`Could not load ${item.label}`);
+  }
+}
+
+async function removeLocalItem(id) {
+  const activeBefore = getActiveGalleryItem()?.id;
+  await deleteLocalUpload(id);
+  state.localItems = state.localItems.filter((it) => it.id !== id);
+  rebuildGallery(activeBefore === id ? null : activeBefore);
+  if (activeBefore === id) {
+    if (state.gallery.length > 0) {
+      await selectGalleryItem(0, { silent: true });
+    } else {
+      typePortrait.clearImage();
+      posterPortrait.clearImage();
+      updateUploadUI();
+    }
+  }
+}
+
+function hidePortrait() {
+  state.portraitHidden = true;
+  cancelCalib();
+  stopAutoCycle();
+  typePortrait.clearImage();
+  posterPortrait.clearImage();
+  updateUploadUI();
+}
+
+function prevGalleryItem() {
+  if (state.gallery.length < 2) return;
+  const nextIdx = (state.activeGalleryIndex - 1 + state.gallery.length) % state.gallery.length;
+  selectGalleryItem(nextIdx, { silent: true });
+}
+
+function nextGalleryItem() {
+  if (state.gallery.length < 2) return;
+  const nextIdx = (state.activeGalleryIndex + 1) % state.gallery.length;
+  selectGalleryItem(nextIdx, { silent: true });
+}
+
+function startAutoCycle() {
+  stopAutoCycle();
+  if (state.gallery.length < 2) return;
+  state.autoCycle = true;
+  state.autoCycleTimer = setInterval(() => {
+    if (state.mode === 'type' && !typePortrait.calib && !state.portraitHidden) {
+      nextGalleryItem();
+    }
+  }, 8000);
+  updateUploadUI();
+}
+
+function stopAutoCycle() {
+  state.autoCycle = false;
+  if (state.autoCycleTimer) {
+    clearInterval(state.autoCycleTimer);
+    state.autoCycleTimer = null;
+  }
+  updateUploadUI();
+}
+
+function toggleAutoCycle() {
+  if (state.autoCycle) stopAutoCycle();
+  else startAutoCycle();
+}
+
+function toggleUploadPanel(forceOpen = null) {
+  const next = forceOpen === null ? !state.uploadPanelOpen : Boolean(forceOpen);
+  state.uploadPanelOpen = next;
+  uploadPanel.classList.toggle('is-hidden', !next);
+  uploadToggleBtn.classList.toggle('is-open', next);
+  uploadToggleBtn.setAttribute('aria-expanded', String(next));
+}
+
+async function handleIncomingFiles(fileList, sourceLabel = 'upload') {
+  const newItems = await filesToUploadItems(fileList);
+  if (newItems.length === 0) {
+    showToast('No image files found');
+    return;
+  }
+  state.localItems.push(...newItems);
+  rebuildGallery();
+  const firstNewIdx = state.gallery.findIndex((it) => it.id === newItems[0].id);
+  if (firstNewIdx >= 0) {
+    if (state.mode !== 'type') switchMode('type');
+    await selectGalleryItem(firstNewIdx, { silent: true });
+  }
+  toggleUploadPanel(false);
+  if (newItems.length === 1) {
+    showToast(`Loaded ${newItems[0].label} · Click "Eyes" to calibrate blinking`);
+  } else {
+    showToast(`Loaded ${newItems.length} images from ${sourceLabel}`);
+  }
+}
+
+async function initUploads(preserveActive = false) {
+  const prevId = preserveActive ? getActiveGalleryItem()?.id : null;
+  const [folderItems, localItems] = await Promise.all([
+    discoverUploadsFolder(),
+    loadLocalUploads()
+  ]);
+  state.folderItems = folderItems;
+  state.localItems = localItems;
+  rebuildGallery(prevId);
+
+  if (!preserveActive && state.gallery.length > 0 && !state.portraitHidden) {
+    await selectGalleryItem(0, { silent: true });
+  }
+}
+
+// ---------- Eye & Chin Calibration UI ----------
+
+const CALIB_STEPS = [
+  'Step 1/3: Click the centre of the eye on the <b>LEFT</b> of the portrait.',
+  'Step 2/3: Click the centre of the eye on the <b>RIGHT</b> of the portrait.',
+  'Step 3/3: Click the <b>bottom of the chin</b>.'
+];
+
+function updateCalibBanner(htmlContent, actions = []) {
+  calibBanner.innerHTML = '';
+  const msg = document.createElement('div');
+  msg.innerHTML = htmlContent;
+  calibBanner.appendChild(msg);
+
+  if (actions.length > 0) {
+    const row = document.createElement('div');
+    row.className = 'calib-banner-actions';
+    actions.forEach(({ label, onClick, primary }) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = primary ? 'pill-btn pill-btn--accent' : 'pill-btn';
+      btn.textContent = label;
+      btn.addEventListener('click', onClick);
+      row.appendChild(btn);
+    });
+    calibBanner.appendChild(row);
+  }
+  calibBanner.classList.remove('is-hidden');
+}
+
+function startCalib() {
+  if (!typePortrait.hasImage()) return;
+  if (state.mode !== 'type') switchMode('type');
+  toggleUploadPanel(false);
+  if (typePortrait.startCalibration()) {
+    updateCalibBanner(CALIB_STEPS[0], [
+      { label: 'Cancel (Esc)', onClick: () => cancelCalib() }
+    ]);
+  }
+}
+
+function cancelCalib() {
+  typePortrait.cancelCalibration();
+  calibBanner.classList.add('is-hidden');
+  calibBanner.innerHTML = '';
+}
+
+async function processCalibClick(x, y) {
+  const res = typePortrait.handleCalibrationClick(x, y);
+  if (!res) return;
+
+  if (!res.done) {
+    updateCalibBanner(CALIB_STEPS[res.step], [
+      { label: 'Cancel (Esc)', onClick: () => cancelCalib() }
+    ]);
+    return;
+  }
+
+  // Persist calibration for active gallery item
+  const activeItem = getActiveGalleryItem();
+  if (activeItem) {
+    const updatedSettings = {
+      ...(activeItem.settings || DEFAULT_PORTRAIT_SETTINGS),
+      ...res.settings
+    };
+    activeItem.settings = updatedSettings;
+    saveCalibration(activeItem.id, updatedSettings);
+    if (activeItem.source === 'upload') {
+      await saveLocalUpload(activeItem);
+    }
+    posterPortrait.setImage(typePortrait.image, typePortrait.imageSrc, updatedSettings, {
+      replayReveal: false
+    });
+    buildPosterPortrait();
+  }
+
+  updateCalibBanner(
+    `<b>Blinking &amp; eye-tracking enabled!</b> Saved locally. Optional <code>uploads/manifest.json</code> snippet:<pre>${res.jsonSnippet}</pre>`,
+    [
+      {
+        label: 'Copy JSON',
+        onClick: async () => {
+          try {
+            await navigator.clipboard.writeText(res.jsonSnippet);
+            showToast('Calibration JSON copied');
+          } catch {
+            showToast('Copy unavailable');
+          }
+        }
+      },
+      {
+        label: 'Done',
+        primary: true,
+        onClick: () => cancelCalib()
+      }
+    ]
+  );
+}
+
+// ---------- Existing Controls ----------
 
 function selectPalette(paletteId) {
   const found = PALETTES.find((p) => p.id === paletteId);
   if (!found) return;
   state.palette = found;
   applyPaletteTokens(found);
+  typePortrait.applyTheme(found);
+  posterPortrait.applyTheme(found);
   renderPaletteControls();
 }
 
@@ -229,10 +749,15 @@ function switchMode(mode) {
     btn.setAttribute('aria-selected', String(active));
   });
 
+  if (mode !== 'type') {
+    cancelCalib();
+    toggleUploadPanel(false);
+  }
   if ((mode === 'poster' || mode === 'animations') && state.items.length === 0) {
     setWord('BLOOM', true);
   }
   if (mode === 'type') resizeTypeCanvas();
+  updateUploadUI();
 }
 
 function renderFlowerControls() {
@@ -368,6 +893,7 @@ function renderAnimationsShowcase() {
   });
 }
 
+let portraitResizeTimer = null;
 function resizeTypeCanvas() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = window.innerWidth;
@@ -375,9 +901,15 @@ function resizeTypeCanvas() {
   typeCanvas.width = Math.floor(w * dpr);
   typeCanvas.height = Math.floor(h * dpr);
   typeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  if (typePortrait.hasImage()) {
+    clearTimeout(portraitResizeTimer);
+    portraitResizeTimer = setTimeout(() => buildTypePortrait(), 120);
+  }
 }
 
-// Event Listeners
+// ---------- Event Listeners ----------
+
 window.addEventListener('resize', resizeTypeCanvas);
 
 modeTypeBtn.addEventListener('click', () => switchMode('type'));
@@ -395,14 +927,146 @@ posterRegrowBtn.addEventListener('click', () => {
   showToast('Regrown poster garden');
 });
 
-posterWordsInput.addEventListener('input', (e) => {
-  setWord(e.target.value, true);
+typeNameInput.addEventListener('input', (e) => {
+  syncWordAnimated(e.target.value);
 });
 
+typeNameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    typeNameInput.blur();
+  }
+});
+
+nameClearBtn.addEventListener('click', () => {
+  clearGarden();
+  typeNameInput.focus();
+});
+
+posterWordsInput.addEventListener('input', (e) => {
+  syncWordAnimated(e.target.value);
+});
+
+posterPortraitToggle.addEventListener('change', (e) => {
+  state.posterIncludePortrait = e.target.checked;
+});
+
+// Upload & Corner Panel Listeners
+uploadToggleBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleUploadPanel();
+});
+
+uploadCloseBtn.addEventListener('click', () => toggleUploadPanel(false));
+
+document.addEventListener('click', (e) => {
+  if (!state.uploadPanelOpen) return;
+  if (uploadPanel.contains(e.target) || uploadToggleBtn.contains(e.target)) return;
+  toggleUploadPanel(false);
+});
+
+uploadFileInput.addEventListener('change', async () => {
+  if (uploadFileInput.files?.length) {
+    await handleIncomingFiles(uploadFileInput.files, 'picker');
+    uploadFileInput.value = '';
+  }
+});
+
+uploadFolderInput.addEventListener('change', async () => {
+  if (uploadFolderInput.files?.length) {
+    await handleIncomingFiles(uploadFolderInput.files, 'folder');
+    uploadFolderInput.value = '';
+  }
+});
+
+refreshFolderBtn.addEventListener('click', async () => {
+  await initUploads(true);
+  showToast(`Found ${state.folderItems.length} image(s) in uploads/`);
+});
+
+clearUploadsBtn.addEventListener('click', async () => {
+  const activeWasLocal = getActiveGalleryItem()?.source === 'upload';
+  await clearAllLocalUploads();
+  state.localItems = [];
+  rebuildGallery();
+  if (activeWasLocal) {
+    if (state.gallery.length > 0) {
+      await selectGalleryItem(0, { silent: true });
+    } else {
+      typePortrait.clearImage();
+      posterPortrait.clearImage();
+      updateUploadUI();
+    }
+  }
+  showToast('Cleared browser-uploaded images');
+});
+
+portraitPrevBtn.addEventListener('click', prevGalleryItem);
+portraitNextBtn.addEventListener('click', nextGalleryItem);
+portraitCycleBtn.addEventListener('click', toggleAutoCycle);
+portraitCalibQuickBtn.addEventListener('click', startCalib);
+portraitHideBtn.addEventListener('click', hidePortrait);
+
+calibStartBtn.addEventListener('click', startCalib);
+portraitReplayBtn.addEventListener('click', () => {
+  typePortrait.replay();
+  toggleUploadPanel(false);
+});
+portraitDebugBtn.addEventListener('click', () => {
+  typePortrait.debug = !typePortrait.debug;
+  updateUploadUI();
+});
+
+inkPillBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.ink;
+    state.inkMode = mode;
+    inkPillBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.ink === mode));
+    typePortrait.setInkMode(mode);
+    posterPortrait.setInkMode(mode);
+    typePortrait.applyTheme(state.palette);
+    posterPortrait.applyTheme(state.palette);
+  });
+});
+
+slideshowToggleInput.addEventListener('change', (e) => {
+  if (e.target.checked) startAutoCycle();
+  else stopAutoCycle();
+});
+
+// Drag & drop files or folders anywhere
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  dragDepth++;
+  dropOverlay.classList.remove('is-hidden');
+});
+window.addEventListener('dragover', (e) => {
+  e.preventDefault();
+});
+window.addEventListener('dragleave', (e) => {
+  e.preventDefault();
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropOverlay.classList.add('is-hidden');
+});
+window.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  dropOverlay.classList.add('is-hidden');
+  const files = await extractDroppedImageFiles(e.dataTransfer);
+  if (files.length > 0) {
+    await handleIncomingFiles(files, 'drop');
+  }
+});
+
+// Exports
 copyCodeBtn.addEventListener('click', async () => {
+  const hasPortrait = typePortrait.hasImage();
   const svgCode = generateGardenSVG(1080, 1080, {
     items: state.items.map((it) => ({ ...it, growth: 1 })),
-    palette: state.palette
+    palette: state.palette,
+    centerYRatio: hasPortrait ? 0.78 : 0.54,
+    fontScale: hasPortrait ? 0.6 : 1
   });
   let copied = false;
   try {
@@ -410,7 +1074,7 @@ copyCodeBtn.addEventListener('click', async () => {
       await navigator.clipboard.writeText(svgCode);
       copied = true;
     }
-  } catch (_) {
+  } catch {
     // Fallback below
   }
   if (!copied) {
@@ -423,7 +1087,7 @@ copyCodeBtn.addEventListener('click', async () => {
     try {
       document.execCommand('copy');
       copied = true;
-    } catch (_) {
+    } catch {
       copied = false;
     }
     document.body.removeChild(ta);
@@ -434,7 +1098,8 @@ copyCodeBtn.addEventListener('click', async () => {
     showToast('Copied SVG');
     setTimeout(() => {
       copyCodeBtn.querySelector('.btn-label').textContent = 'Copy SVG';
-      copyHintEl.innerHTML = '<span class="credit-line">Type Garden Studio · Interactive Botanical Type</span>';
+      copyHintEl.innerHTML =
+        '<span class="credit-line">Type Garden Studio · Botanical Type &amp; ASCII Portrait</span>';
     }, 2400);
   } else {
     showToast('Copy unavailable in this browser');
@@ -449,7 +1114,18 @@ exportPngBtn.addEventListener('click', () => {
 exportSvgBtn.addEventListener('click', () => {
   const w = typeCanvas.clientWidth || window.innerWidth;
   const h = typeCanvas.clientHeight || window.innerHeight;
-  exportGardenSVG(w, h, { items: state.items, palette: state.palette }, 'type-garden.svg');
+  const hasPortrait = typePortrait.hasImage();
+  exportGardenSVG(
+    w,
+    h,
+    {
+      items: state.items,
+      palette: state.palette,
+      centerYRatio: hasPortrait ? 0.765 : 0.54,
+      fontScale: hasPortrait ? 0.56 : 1
+    },
+    'type-garden.svg'
+  );
   showToast('Saved type-garden.svg');
 });
 
@@ -466,9 +1142,16 @@ exportZipBtn.addEventListener('click', async () => {
   if (state.isExporting) return;
   try {
     setExportBusy(true, 0, 'Preparing frames…');
-    await exportPosterFramesZip(state.items, state.palette, state.flowerStyle, state.motion, (p, text) => {
-      setExportBusy(true, p, text);
-    });
+    const portraitForExport =
+      state.posterIncludePortrait && posterPortrait.hasImage() ? posterPortrait : null;
+    await exportPosterFramesZip(
+      state.items,
+      state.palette,
+      state.flowerStyle,
+      state.motion,
+      (p, text) => setExportBusy(true, p, text),
+      portraitForExport
+    );
     showToast('Downloaded PNG frames (.zip)');
   } catch (err) {
     showToast(err.message || 'Export failed');
@@ -481,9 +1164,16 @@ exportVideoBtn.addEventListener('click', async () => {
   if (state.isExporting) return;
   try {
     setExportBusy(true, 0, 'Recording 1080×1080 loop…');
-    await exportPosterVideoLoop(state.items, state.palette, state.flowerStyle, state.motion, (p, text) => {
-      setExportBusy(true, p, text);
-    });
+    const portraitForExport =
+      state.posterIncludePortrait && posterPortrait.hasImage() ? posterPortrait : null;
+    await exportPosterVideoLoop(
+      state.items,
+      state.palette,
+      state.flowerStyle,
+      state.motion,
+      (p, text) => setExportBusy(true, p, text),
+      portraitForExport
+    );
     showToast('Downloaded video loop');
   } catch (err) {
     showToast(err.message || 'Video export failed');
@@ -494,8 +1184,44 @@ exportVideoBtn.addEventListener('click', async () => {
 
 // Keyboard Typing in Type Mode
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (typePortrait.calib) {
+      cancelCalib();
+      return;
+    }
+    if (state.uploadPanelOpen) {
+      toggleUploadPanel(false);
+      return;
+    }
+  }
+
+  // Alt+shortcuts for ASCII portrait actions (safe while typing letters in names)
+  if (e.altKey && !e.ctrlKey && !e.metaKey && typePortrait.hasImage()) {
+    const k = e.key.toLowerCase();
+    if (k === 'c') {
+      e.preventDefault();
+      startCalib();
+      return;
+    }
+    if (k === 'r') {
+      e.preventDefault();
+      typePortrait.replay();
+      return;
+    }
+    if (k === 'd') {
+      e.preventDefault();
+      typePortrait.debug = !typePortrait.debug;
+      updateUploadUI();
+      return;
+    }
+  }
+
   if (state.mode !== 'type') return;
-  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') && e.target !== mobileInput) {
+  if (
+    e.target &&
+    (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') &&
+    e.target !== mobileInput
+  ) {
     return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -516,8 +1242,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Mobile / Touch Input
-tapToTypeBtn.addEventListener('click', () => mobileInput.focus());
-typeCanvas.addEventListener('click', () => mobileInput.focus());
+tapToTypeBtn.addEventListener('click', () => typeNameInput.focus());
 mobileInput.addEventListener('input', (e) => {
   const val = e.target.value;
   if (val) {
@@ -529,13 +1254,38 @@ mobileInput.addEventListener('input', (e) => {
   }
 });
 
+// Canvas Pointer & Calibration Interactions
 typeCanvas.addEventListener('pointermove', (e) => {
-  state.pointer.x = e.clientX / Math.max(1, window.innerWidth);
-  state.pointer.y = e.clientY / Math.max(1, window.innerHeight);
+  const rect = typeCanvas.getBoundingClientRect();
+  const lx = e.clientX - rect.left;
+  const ly = e.clientY - rect.top;
+  state.pointer.x = lx / Math.max(1, rect.width);
+  state.pointer.y = ly / Math.max(1, rect.height);
   state.pointer.active = true;
+  typePortrait.setPointer(lx, ly, true);
 });
+
 typeCanvas.addEventListener('pointerleave', () => {
   state.pointer.active = false;
+  typePortrait.setPointer(0, 0, false);
+});
+
+typeCanvas.addEventListener('pointerdown', (e) => {
+  const rect = typeCanvas.getBoundingClientRect();
+  const lx = e.clientX - rect.left;
+  const ly = e.clientY - rect.top;
+
+  if (typePortrait.calib && typePortrait.calib.done) {
+    cancelCalib();
+    return;
+  }
+  if (typePortrait.calib) {
+    processCalibClick(lx, ly);
+    return;
+  }
+  if (typePortrait.hasImage()) {
+    typePortrait.addRipple(lx, ly, performance.now());
+  }
 });
 
 // Animation Loop
@@ -586,6 +1336,19 @@ function tick(now) {
   if (state.mode === 'type') {
     const w = typeCanvas.clientWidth || window.innerWidth;
     const h = typeCanvas.clientHeight || window.innerHeight;
+    const hasPortrait = !state.portraitHidden && typePortrait.hasImage();
+
+    typeCtx.fillStyle = state.palette.bg;
+    typeCtx.fillRect(0, 0, w, h);
+
+    if (hasPortrait) {
+      typePortrait.render(typeCtx, w, h, now, state.palette, {
+        showBackdrop: true,
+        showLens: true,
+        introZoomScale: 0.52
+      });
+    }
+
     renderGardenScene(typeCtx, w, h, {
       items: state.items,
       witheringItems: state.witheringItems,
@@ -595,19 +1358,28 @@ function tick(now) {
       time: timeSec,
       pointer: state.pointer,
       showCursor: true,
-      butterfly: state.butterfly
+      butterfly: state.butterfly,
+      transparentBg: hasPortrait,
+      centerYRatio: hasPortrait ? 0.765 : 0.48,
+      fontScale: hasPortrait ? 0.56 : 1,
+      placeholderText: 'Write a name…'
     });
   } else if (state.mode === 'poster') {
     const loopDuration = state.motion.durationSec;
     const loopProgress = (timeSec % loopDuration) / loopDuration;
-    renderGardenScene(posterCtx, 1080, 1080, {
-      items: state.items.map((it) => ({ ...it, growth: 1 })),
-      palette: state.palette,
-      flowerStyle: state.flowerStyle,
-      time: timeSec,
-      motion: state.motion,
-      loopProgress
-    });
+    const portraitForPoster =
+      state.posterIncludePortrait && !state.portraitHidden && posterPortrait.hasImage()
+        ? posterPortrait
+        : null;
+    renderPosterFrame(
+      posterCtx,
+      state.items,
+      state.palette,
+      state.flowerStyle,
+      state.motion,
+      loopProgress,
+      portraitForPoster
+    );
   } else if (state.mode === 'animations') {
     state.animCards.forEach((card) => {
       const loopDuration = card.preset.durationSec;
@@ -632,6 +1404,7 @@ renderFlowerControls();
 renderPaletteControls();
 renderMotionControls();
 renderAnimationsShowcase();
-setWord('BLOOM', false);
+syncInputValues('');
 resizeTypeCanvas();
+initUploads();
 requestAnimationFrame(tick);

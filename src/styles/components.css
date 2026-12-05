@@ -631,7 +631,7 @@
 /* Top-Right Corner Upload Showcase Popover */
 .upload-panel {
   position: absolute;
-  top: 44px;
+  top: calc(100% + 8px);
   right: 0;
   width: min(340px, calc(100vw - 32px));
   max-height: calc(100vh - 110px);
