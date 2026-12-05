@@ -317,8 +317,8 @@ function regrowGarden() {
 // ---------- Portrait & Upload Showcase Logic ----------
 
 function getTypePortraitStage(w, h) {
-  const topPad = Math.min(68, Math.max(48, h * 0.09));
-  const stageH = Math.max(200, h * 0.62);
+  const topPad = Math.min(54, Math.max(40, h * 0.065));
+  const stageH = Math.max(180, h * 0.55);
   return { x: 0, y: topPad, w, h: stageH };
 }
 
@@ -1121,8 +1121,8 @@ exportSvgBtn.addEventListener('click', () => {
     {
       items: state.items,
       palette: state.palette,
-      centerYRatio: hasPortrait ? 0.765 : 0.54,
-      fontScale: hasPortrait ? 0.56 : 1
+      centerYRatio: hasPortrait ? 0.745 : 0.54,
+      fontScale: hasPortrait ? 0.50 : 1
     },
     'type-garden.svg'
   );
@@ -1360,8 +1360,8 @@ function tick(now) {
       showCursor: true,
       butterfly: state.butterfly,
       transparentBg: hasPortrait,
-      centerYRatio: hasPortrait ? 0.765 : 0.48,
-      fontScale: hasPortrait ? 0.56 : 1,
+      centerYRatio: hasPortrait ? 0.745 : 0.48,
+      fontScale: hasPortrait ? 0.50 : 1,
       placeholderText: 'Write a name…'
     });
   } else if (state.mode === 'poster') {

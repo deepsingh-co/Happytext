@@ -295,7 +295,7 @@ export class AsciiPortraitEngine {
     this.cellH = portraitH / this.rows;
     this.cellW = this.cellH * CHAR_ASPECT;
     this.offsetX = rect.x + (rect.w - this.cols * this.cellW) / 2;
-    this.offsetY = rect.y + Math.max(0, (rect.h - this.rows * this.cellH) * 0.46);
+    this.offsetY = rect.y + Math.max(0, (rect.h - this.rows * this.cellH) * 0.28);
     this.mouseRadius = Math.max(95, rect.h * 0.24);
 
     const { cols, rows, cellW, cellH, offsetX, offsetY } = this;
