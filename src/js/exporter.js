@@ -180,29 +180,74 @@ function buildZip(files) {
   return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
 }
 
-export function renderPosterFrame(ctx, items, palette, flowerStyle, motion, loopProgress, portraitEngine = null) {
+export function renderPosterFrame(ctx, items, palette, flowerStyle, motion, loopProgress, portraitEngine = null, options = {}) {
+  const { replaySec = null, useItemGrowth = false } = options;
   const hasPortrait = Boolean(portraitEngine && portraitEngine.hasImage());
   if (hasPortrait) {
     ctx.fillStyle = palette.bg;
     ctx.fillRect(0, 0, 1080, 1080);
+
+    let fixedTimeSec = 5.2 + loopProgress * motion.durationSec;
+    let introZoomScale = 0;
+    let opacityMult = 1;
+
+    if (replaySec !== null && replaySec !== undefined) {
+      fixedTimeSec = replaySec;
+      introZoomScale = 0.45;
+    } else if (motion.id === 'reveal-bloom') {
+      introZoomScale = 0.45;
+      if (loopProgress < 0.62) {
+        fixedTimeSec = (loopProgress / 0.62) * 4.4;
+      } else if (loopProgress < 0.86) {
+        fixedTimeSec = 4.4 + ((loopProgress - 0.62) / 0.24) * 1.4;
+      } else {
+        const fade = 1 - Math.pow((loopProgress - 0.86) / 0.14, 2);
+        fixedTimeSec = 5.8 + ((loopProgress - 0.86) / 0.14) * 0.6;
+        opacityMult = Math.max(0, fade);
+      }
+    } else if (motion.id === 'grow-wither') {
+      introZoomScale = 0.35;
+      if (loopProgress < 0.45) {
+        fixedTimeSec = (loopProgress / 0.45) * 4.2;
+      } else if (loopProgress < 0.65) {
+        fixedTimeSec = 4.2 + ((loopProgress - 0.45) / 0.2) * 1.2;
+      } else {
+        const fade = 1 - (loopProgress - 0.65) / 0.35;
+        fixedTimeSec = 5.4 + ((loopProgress - 0.65) / 0.35) * 0.8;
+        opacityMult = Math.max(0, fade);
+      }
+    } else if (motion.id === 'typed') {
+      introZoomScale = 0.35;
+      if (loopProgress < 0.65) {
+        fixedTimeSec = (loopProgress / 0.65) * 4.2;
+      } else if (loopProgress < 0.82) {
+        fixedTimeSec = 4.2 + ((loopProgress - 0.65) / 0.17) * 1.0;
+      } else {
+        const fade = 1 - (loopProgress - 0.82) / 0.18;
+        fixedTimeSec = 5.2;
+        opacityMult = Math.max(0, fade);
+      }
+    }
+
     portraitEngine.render(ctx, 1080, 1080, 0, palette, {
-      fixedTimeSec: 5.4 + loopProgress * motion.durationSec,
+      fixedTimeSec,
       showBackdrop: true,
       showLens: true,
-      introZoomScale: 0
+      introZoomScale,
+      opacityMult
     });
   }
 
   renderGardenScene(ctx, 1080, 1080, {
-    items: items.map((it) => ({ ...it, growth: 1 })),
+    items: useItemGrowth ? items : items.map((it) => ({ ...it, growth: 1 })),
     palette,
     flowerStyle,
     time: loopProgress * motion.durationSec,
-    motion,
+    motion: useItemGrowth && motion.id === 'reveal-bloom' ? null : motion,
     loopProgress,
     transparentBg: hasPortrait,
-    centerYRatio: hasPortrait ? 0.79 : 0.54,
-    fontScale: hasPortrait ? 0.62 : 1
+    centerYRatio: hasPortrait ? 0.785 : 0.54,
+    fontScale: hasPortrait ? 0.56 : 1
   });
 }
 
@@ -225,7 +270,7 @@ export async function exportPosterFramesZip(items, palette, flowerStyle, motion,
     files.push({ name: `frame_${idxStr}.png`, data: buf });
 
     if (onProgress) onProgress((f + 1) / totalFrames, `Rendering frame ${f + 1}/${totalFrames}`);
-    if (f % 6 === 0) await new Promise((r) => setTimeout(r, 0));
+    if (f % 4 === 0) await new Promise((r) => setTimeout(r, 0));
   }
 
   const zipBlob = buildZip(files);
@@ -242,7 +287,18 @@ export async function exportPosterVideoLoop(items, palette, flowerStyle, motion,
   offscreen.height = 1080;
   const ctx = offscreen.getContext('2d');
 
-  const stream = offscreen.captureStream(30);
+  // Render initial frame before starting MediaRecorder so frame 0 is never blank
+  renderPosterFrame(ctx, items, palette, flowerStyle, motion, 0, portraitEngine);
+
+  const fps = 30;
+  const totalFrames = Math.max(30, Math.round(motion.durationSec * fps));
+  const frameIntervalMs = 1000 / fps;
+
+  const stream = offscreen.captureStream(0);
+  const videoTrack = stream.getVideoTracks()[0];
+  const canRequestFrame = Boolean(videoTrack && typeof videoTrack.requestFrame === 'function');
+  const activeStream = canRequestFrame ? stream : offscreen.captureStream(fps);
+
   const mimeCandidates = [
     'video/mp4;codecs=avc1',
     'video/mp4',
@@ -252,35 +308,29 @@ export async function exportPosterVideoLoop(items, palette, flowerStyle, motion,
   const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
   const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
 
-  const recorder = new MediaRecorder(stream, {
+  const recorder = new MediaRecorder(activeStream, {
     mimeType,
-    videoBitsPerSecond: 6_000_000
+    videoBitsPerSecond: 8_000_000
   });
   const chunks = [];
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) chunks.push(e.data);
   };
 
-  const durationMs = motion.durationSec * 1000;
-  const startTime = performance.now();
-
   recorder.start();
 
-  await new Promise((resolve) => {
-    function step(now) {
-      const elapsed = now - startTime;
-      const p = Math.min(1, elapsed / durationMs);
-      renderPosterFrame(ctx, items, palette, flowerStyle, motion, p, portraitEngine);
-      if (onProgress) onProgress(p, `Recording loop (${Math.round(p * 100)}%)`);
-      if (elapsed < durationMs) {
-        requestAnimationFrame(step);
-      } else {
-        recorder.stop();
-        resolve();
-      }
+  for (let f = 0; f < totalFrames; f++) {
+    const p = f / totalFrames;
+    renderPosterFrame(ctx, items, palette, flowerStyle, motion, p, portraitEngine);
+    if (canRequestFrame) {
+      videoTrack.requestFrame();
     }
-    requestAnimationFrame(step);
-  });
+    if (onProgress) onProgress((f + 1) / totalFrames, `Recording video (${Math.round(((f + 1) / totalFrames) * 100)}%)`);
+    await new Promise((r) => setTimeout(r, frameIntervalMs));
+  }
+
+  await new Promise((r) => setTimeout(r, 120));
+  recorder.stop();
 
   await new Promise((resolve) => {
     recorder.onstop = resolve;
@@ -288,4 +338,5 @@ export async function exportPosterVideoLoop(items, palette, flowerStyle, motion,
 
   const videoBlob = new Blob(chunks, { type: mimeType });
   triggerDownload(videoBlob, `type-garden-${motion.id}.${ext}`);
+  return { size: videoBlob.size, mimeType, ext };
 }

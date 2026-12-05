@@ -55,9 +55,12 @@ const state = {
   portraitHidden: false,
   uploadPanelOpen: false,
   inkMode: 'auto',
+  renderStyle: 'hd',
   autoCycle: false,
   autoCycleTimer: null,
-  posterIncludePortrait: true
+  posterIncludePortrait: true,
+  posterReplayStartMs: null,
+  posterLoopAnchorMs: performance.now()
 };
 
 // DOM Elements
@@ -130,6 +133,7 @@ const portraitControls = document.getElementById('portrait-controls');
 const calibStartBtn = document.getElementById('calib-start-btn');
 const portraitReplayBtn = document.getElementById('portrait-replay-btn');
 const portraitDebugBtn = document.getElementById('portrait-debug-btn');
+const stylePillBtns = Array.from(document.querySelectorAll('.style-pill'));
 const inkPillBtns = Array.from(document.querySelectorAll('.ink-pill'));
 const slideshowToggleRow = document.getElementById('slideshow-toggle-row');
 const slideshowToggleInput = document.getElementById('slideshow-toggle-input');
@@ -309,8 +313,14 @@ function regrowGarden() {
   state.butterfly.active = true;
   state.butterfly.shooed = false;
   state.butterfly.alpha = 1;
+  const now = performance.now();
+  state.posterReplayStartMs = now;
+  state.posterLoopAnchorMs = now;
   if (typePortrait.hasImage()) {
     typePortrait.replay();
+  }
+  if (posterPortrait.hasImage()) {
+    posterPortrait.replay();
   }
 }
 
@@ -725,6 +735,8 @@ function selectMotion(motionId) {
   const found = MOTION_PRESETS.find((m) => m.id === motionId);
   if (!found) return;
   state.motion = found;
+  state.posterReplayStartMs = null;
+  state.posterLoopAnchorMs = performance.now();
   posterMeta.textContent = `1:1 · ${found.durationSec}s loop · 30 fps`;
   renderMotionControls();
 }
@@ -755,6 +767,9 @@ function switchMode(mode) {
   }
   if ((mode === 'poster' || mode === 'animations') && state.items.length === 0) {
     setWord('BLOOM', true);
+  }
+  if (mode === 'poster') {
+    state.posterLoopAnchorMs = performance.now();
   }
   if (mode === 'type') resizeTypeCanvas();
   updateUploadUI();
@@ -1017,6 +1032,18 @@ portraitDebugBtn.addEventListener('click', () => {
   updateUploadUI();
 });
 
+stylePillBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const style = btn.dataset.style;
+    state.renderStyle = style;
+    stylePillBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.style === style));
+    typePortrait.setRenderStyle(style);
+    posterPortrait.setRenderStyle(style);
+    buildTypePortrait();
+    buildPosterPortrait();
+  });
+});
+
 inkPillBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
     const mode = btn.dataset.ink;
@@ -1143,7 +1170,9 @@ exportZipBtn.addEventListener('click', async () => {
   try {
     setExportBusy(true, 0, 'Preparing frames…');
     const portraitForExport =
-      state.posterIncludePortrait && posterPortrait.hasImage() ? posterPortrait : null;
+      state.posterIncludePortrait && !state.portraitHidden && posterPortrait.hasImage()
+        ? posterPortrait
+        : null;
     await exportPosterFramesZip(
       state.items,
       state.palette,
@@ -1165,7 +1194,9 @@ exportVideoBtn.addEventListener('click', async () => {
   try {
     setExportBusy(true, 0, 'Recording 1080×1080 loop…');
     const portraitForExport =
-      state.posterIncludePortrait && posterPortrait.hasImage() ? posterPortrait : null;
+      state.posterIncludePortrait && !state.portraitHidden && posterPortrait.hasImage()
+        ? posterPortrait
+        : null;
     await exportPosterVideoLoop(
       state.items,
       state.palette,
@@ -1366,11 +1397,26 @@ function tick(now) {
     });
   } else if (state.mode === 'poster') {
     const loopDuration = state.motion.durationSec;
-    const loopProgress = (timeSec % loopDuration) / loopDuration;
+    const elapsedSec = Math.max(0, (now - state.posterLoopAnchorMs) / 1000);
+    const loopProgress = (elapsedSec % loopDuration) / loopDuration;
     const portraitForPoster =
       state.posterIncludePortrait && !state.portraitHidden && posterPortrait.hasImage()
         ? posterPortrait
         : null;
+
+    let posterOpts = {};
+    if (state.posterReplayStartMs !== null) {
+      const replayAge = (now - state.posterReplayStartMs) / 1000;
+      if (replayAge < 4.6) {
+        posterOpts =
+          state.motion.id === 'reveal-bloom'
+            ? { useItemGrowth: true }
+            : { replaySec: replayAge, useItemGrowth: true };
+      } else {
+        state.posterReplayStartMs = null;
+      }
+    }
+
     renderPosterFrame(
       posterCtx,
       state.items,
@@ -1378,7 +1424,8 @@ function tick(now) {
       state.flowerStyle,
       state.motion,
       loopProgress,
-      portraitForPoster
+      portraitForPoster,
+      posterOpts
     );
   } else if (state.mode === 'animations') {
     state.animCards.forEach((card) => {

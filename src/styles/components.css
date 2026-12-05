@@ -881,7 +881,8 @@
   background: rgba(0, 0, 0, 0.14);
 }
 
-.ink-pill {
+.ink-pill,
+.style-pill {
   height: 22px;
   padding: 0 9px;
   border: none;
@@ -894,9 +895,20 @@
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 
-.ink-pill.is-active {
+.ink-pill.is-active,
+.style-pill.is-active {
   background: var(--ui-pill-active-bg);
   color: var(--ui-pill-active-text);
+}
+
+.header-socials {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.social-btn {
+  text-decoration: none;
 }
 
 .poster-toggle-row {
