@@ -22,22 +22,26 @@ export function exportCanvasPNG(canvas, filename = 'type-garden.png') {
 }
 
 export function generateGardenSVG(width, height, state) {
-  const { items, palette } = state;
+  const { items, palette, centerYRatio = 0.54, fontScale = 1 } = state;
   const count = Math.max(1, items.length);
-  const maxContentWidth = width * 0.82;
-  const fontSize = Math.max(36, Math.min(height * 0.28, width * 0.18, maxContentWidth / Math.max(2.6, count * 0.72)));
-  const centerY = height * 0.54;
+  const maxContentWidth = width * 0.84;
+  const baseFontSize = Math.min(height * 0.28, width * 0.18, maxContentWidth / Math.max(2.6, count * 0.72));
+  const fontSize = Math.max(28, baseFontSize * fontScale);
+  const centerY = height * centerYRatio;
   const scale = fontSize * 0.92;
-  const charStep = fontSize * 0.68;
-  const totalWidth = items.length * charStep;
-  const startX = width / 2 - totalWidth / 2 + charStep / 2;
+  const charSteps = items.map((it) => (it.char === ' ' ? fontSize * 0.34 : fontSize * 0.68));
+  const totalWidth = charSteps.reduce((a, b) => a + b, 0);
+  let cursorX = width / 2 - totalWidth / 2;
 
   const parts = [];
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`);
   parts.push(`<rect width="100%" height="100%" fill="${palette.bg}"/>`);
 
   items.forEach((item, idx) => {
-    const cx = startX + idx * charStep;
+    const step = charSteps[idx];
+    const cx = cursorX + step / 2;
+    cursorX += step;
+    if (item.char === ' ') return;
     const escapedChar = item.char.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     parts.push(
       `<text x="${cx.toFixed(1)}" y="${centerY.toFixed(1)}" fill="${palette.text}" font-family="'Playfair Display', Georgia, serif" font-size="${fontSize.toFixed(1)}" font-weight="700" text-anchor="middle" dominant-baseline="central">${escapedChar}</text>`
@@ -176,7 +180,33 @@ function buildZip(files) {
   return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
 }
 
-export async function exportPosterFramesZip(items, palette, flowerStyle, motion, onProgress) {
+export function renderPosterFrame(ctx, items, palette, flowerStyle, motion, loopProgress, portraitEngine = null) {
+  const hasPortrait = Boolean(portraitEngine && portraitEngine.hasImage());
+  if (hasPortrait) {
+    ctx.fillStyle = palette.bg;
+    ctx.fillRect(0, 0, 1080, 1080);
+    portraitEngine.render(ctx, 1080, 1080, 0, palette, {
+      fixedTimeSec: 5.4 + loopProgress * motion.durationSec,
+      showBackdrop: true,
+      showLens: true,
+      introZoomScale: 0
+    });
+  }
+
+  renderGardenScene(ctx, 1080, 1080, {
+    items: items.map((it) => ({ ...it, growth: 1 })),
+    palette,
+    flowerStyle,
+    time: loopProgress * motion.durationSec,
+    motion,
+    loopProgress,
+    transparentBg: hasPortrait,
+    centerYRatio: hasPortrait ? 0.79 : 0.54,
+    fontScale: hasPortrait ? 0.62 : 1
+  });
+}
+
+export async function exportPosterFramesZip(items, palette, flowerStyle, motion, onProgress, portraitEngine = null) {
   const fps = 30;
   const totalFrames = Math.max(15, Math.round(motion.durationSec * fps));
   const offscreen = document.createElement('canvas');
@@ -187,14 +217,7 @@ export async function exportPosterFramesZip(items, palette, flowerStyle, motion,
 
   for (let f = 0; f < totalFrames; f++) {
     const p = f / totalFrames;
-    renderGardenScene(ctx, 1080, 1080, {
-      items: items.map((it) => ({ ...it, growth: 1 })),
-      palette,
-      flowerStyle,
-      time: p * motion.durationSec,
-      motion,
-      loopProgress: p
-    });
+    renderPosterFrame(ctx, items, palette, flowerStyle, motion, p, portraitEngine);
 
     const blob = await new Promise((resolve) => offscreen.toBlob(resolve, 'image/png'));
     const buf = new Uint8Array(await blob.arrayBuffer());
@@ -209,7 +232,7 @@ export async function exportPosterFramesZip(items, palette, flowerStyle, motion,
   triggerDownload(zipBlob, `type-garden-${motion.id}-frames.zip`);
 }
 
-export async function exportPosterVideoLoop(items, palette, flowerStyle, motion, onProgress) {
+export async function exportPosterVideoLoop(items, palette, flowerStyle, motion, onProgress, portraitEngine = null) {
   if (typeof MediaRecorder === 'undefined') {
     throw new Error('Video recording is not supported in this browser.');
   }
@@ -247,14 +270,7 @@ export async function exportPosterVideoLoop(items, palette, flowerStyle, motion,
     function step(now) {
       const elapsed = now - startTime;
       const p = Math.min(1, elapsed / durationMs);
-      renderGardenScene(ctx, 1080, 1080, {
-        items: items.map((it) => ({ ...it, growth: 1 })),
-        palette,
-        flowerStyle,
-        time: p * motion.durationSec,
-        motion,
-        loopProgress: p
-      });
+      renderPosterFrame(ctx, items, palette, flowerStyle, motion, p, portraitEngine);
       if (onProgress) onProgress(p, `Recording loop (${Math.round(p * 100)}%)`);
       if (elapsed < durationMs) {
         requestAnimationFrame(step);

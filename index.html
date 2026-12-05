@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Type Garden — Interactive Botanical Typography</title>
+  <title>Type Garden — Interactive Botanical Typography & ASCII Portrait</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,700;1,500&display=swap" rel="stylesheet" />
@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="src/styles/components.css" />
 </head>
 <body class="mode-type">
-  <!-- Hidden input for mobile/touch virtual keyboard support -->
+  <!-- Hidden input fallback -->
   <input
     id="mobile-type-input"
     type="text"
@@ -30,7 +30,7 @@
         <button id="copy-code-btn" class="pill-btn" type="button" title="Copy current SVG artwork">
           <span class="btn-label">Copy SVG</span>
         </button>
-        <button id="seed-demo-btn" class="pill-btn pill-btn--accent" type="button" title="Regrow botanical stems">
+        <button id="seed-demo-btn" class="pill-btn pill-btn--accent" type="button" title="Regrow botanical stems and replay portrait">
           <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 22v-9" />
             <path d="M12 13C12 8 16 5 20 5c0 4-3 8-8 8Z" />
@@ -40,22 +40,114 @@
         </button>
       </div>
       <p id="copy-hint" class="copy-hint" aria-live="polite">
-        <span class="credit-line">Type Garden Studio · Interactive Botanical Type</span>
+        <span class="credit-line">Type Garden Studio · Botanical Type &amp; ASCII Portrait</span>
       </p>
     </div>
 
     <div class="top-right">
-      <nav class="mode-toggle" role="tablist" aria-label="Workspace Mode">
-        <button id="mode-type-btn" class="mode-pill is-active" type="button" role="tab" aria-selected="true" data-mode="type">
-          Type
+      <div class="top-right-row">
+        <nav class="mode-toggle" role="tablist" aria-label="Workspace Mode">
+          <button id="mode-type-btn" class="mode-pill is-active" type="button" role="tab" aria-selected="true" data-mode="type">
+            Type
+          </button>
+          <button id="mode-poster-btn" class="mode-pill" type="button" role="tab" aria-selected="false" data-mode="poster">
+            Poster
+          </button>
+          <button id="mode-animations-btn" class="mode-pill" type="button" role="tab" aria-selected="false" data-mode="animations">
+            Animations
+          </button>
+        </nav>
+
+        <button
+          id="upload-toggle-btn"
+          class="pill-btn upload-toggle-btn"
+          type="button"
+          aria-expanded="false"
+          aria-controls="upload-panel"
+          title="Upload photo or browse uploads folder"
+        >
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <path d="m21 15-5-5L5 21" />
+          </svg>
+          <span id="upload-btn-label">Upload Image</span>
+          <span id="upload-count-badge" class="upload-badge is-hidden">0</span>
         </button>
-        <button id="mode-poster-btn" class="mode-pill" type="button" role="tab" aria-selected="false" data-mode="poster">
-          Poster
-        </button>
-        <button id="mode-animations-btn" class="mode-pill" type="button" role="tab" aria-selected="false" data-mode="animations">
-          Animations
-        </button>
-      </nav>
+      </div>
+
+      <!-- Compact Corner Quick Bar when a portrait is active -->
+      <div id="portrait-quick-bar" class="portrait-quick-bar is-hidden" aria-label="Active Portrait Controls">
+        <button id="portrait-prev-btn" class="quick-icon-btn is-hidden" type="button" title="Previous image" aria-label="Previous image">&lsaquo;</button>
+        <span id="portrait-active-name" class="portrait-active-name"></span>
+        <button id="portrait-next-btn" class="quick-icon-btn is-hidden" type="button" title="Next image" aria-label="Next image">&rsaquo;</button>
+        <button id="portrait-cycle-btn" class="quick-text-btn is-hidden" type="button" title="Toggle folder slideshow">Auto</button>
+        <button id="portrait-calib-quick-btn" class="quick-text-btn" type="button" title="Calibrate eyes &amp; chin for blinking">Eyes</button>
+        <button id="portrait-hide-btn" class="quick-icon-btn" type="button" title="Hide portrait" aria-label="Hide portrait">&times;</button>
+      </div>
+
+      <!-- Top-Right Corner Upload & Folder Showcase Panel -->
+      <aside id="upload-panel" class="upload-panel is-hidden" aria-label="Upload Image and Showcase Folder">
+        <div class="upload-panel-head">
+          <div>
+            <div class="upload-panel-title">ASCII Portrait Showcase</div>
+            <div class="upload-panel-sub">Upload photo, folder, or use <code>uploads/</code></div>
+          </div>
+          <button id="upload-close-btn" class="quick-icon-btn" type="button" aria-label="Close panel">&times;</button>
+        </div>
+
+        <div class="upload-actions">
+          <label class="upload-action-btn" title="Choose one or more images">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <span>Upload Image</span>
+            <input id="upload-file-input" type="file" accept="image/*" multiple hidden />
+          </label>
+
+          <label class="upload-action-btn" title="Select a local folder of images">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+            </svg>
+            <span>Upload Folder</span>
+            <input id="upload-folder-input" type="file" webkitdirectory multiple hidden />
+          </label>
+        </div>
+
+        <div class="upload-gallery-head">
+          <span class="control-label">Showcase Folder</span>
+          <div class="upload-gallery-tools">
+            <button id="refresh-folder-btn" class="mini-link-btn" type="button" title="Rescan uploads/ folder">Rescan</button>
+            <button id="clear-uploads-btn" class="mini-link-btn is-hidden" type="button" title="Clear browser uploads">Clear local</button>
+          </div>
+        </div>
+
+        <div id="upload-gallery" class="upload-gallery"></div>
+
+        <div id="portrait-controls" class="portrait-controls is-hidden">
+          <div class="portrait-controls-row">
+            <button id="calib-start-btn" class="secondary-btn" type="button">Calibrate Eyes</button>
+            <button id="portrait-replay-btn" class="secondary-btn" type="button">Replay</button>
+            <button id="portrait-debug-btn" class="secondary-btn" type="button">Guides</button>
+          </div>
+
+          <div class="portrait-ink-row">
+            <span class="control-label">Portrait Ink</span>
+            <div class="ink-pills" role="radiogroup" aria-label="Portrait Ink Theme">
+              <button class="ink-pill is-active" type="button" data-ink="auto">Auto</button>
+              <button class="ink-pill" type="button" data-ink="dark">Dark</button>
+              <button class="ink-pill" type="button" data-ink="paper">Paper</button>
+            </div>
+          </div>
+
+          <label id="slideshow-toggle-row" class="poster-toggle-row is-hidden">
+            <input id="slideshow-toggle-input" type="checkbox" />
+            <span>Auto-cycle showcase folder</span>
+          </label>
+        </div>
+      </aside>
     </div>
   </header>
 
@@ -63,29 +155,56 @@
   <main id="type-view" class="type-view" aria-label="Interactive Type Canvas">
     <canvas id="type-canvas"></canvas>
 
-    <!-- Bottom Controls -->
-    <footer class="bottom-bar">
-      <div class="bottom-left">
-        <div class="key-hints" role="note">
-          <span><kbd>type</kbd> to grow</span>
-          <span><kbd>space</kbd> cuts</span>
-          <span><kbd>backspace</kbd> withers</span>
-          <span><kbd>enter</kbd> clears</span>
-        </div>
-        <button id="tap-to-type-btn" class="tap-type-btn" type="button">
-          tap to type
-        </button>
+    <div id="calib-banner" class="calib-banner is-hidden" role="status" aria-live="polite"></div>
+
+    <div id="drop-overlay" class="drop-overlay is-hidden" aria-hidden="true">
+      <div class="drop-overlay-box">
+        <strong>Drop image or folder</strong>
+        <span>Showcase in Animated ASCII Portrait</span>
+      </div>
+    </div>
+
+    <!-- Bottom Controls & Name Input -->
+    <div class="bottom-dock">
+      <div class="name-bar">
+        <label class="name-bar-label" for="type-name-input">Name</label>
+        <input
+          id="type-name-input"
+          class="name-bar-input"
+          type="text"
+          maxlength="24"
+          placeholder="Write a name…"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="characters"
+          spellcheck="false"
+        />
+        <button id="name-clear-btn" class="name-clear-btn is-hidden" type="button" aria-label="Clear name">&times;</button>
       </div>
 
-      <div class="bottom-right">
-        <div id="type-flower-bar" class="flower-bar" role="radiogroup" aria-label="Flower Style"></div>
-        <div id="type-palette-bar" class="palette-bar" role="radiogroup" aria-label="Color Palettes"></div>
-        <div class="export-group">
-          <button id="export-png-btn" class="pill-btn" type="button">PNG</button>
-          <button id="export-svg-btn" class="pill-btn" type="button">SVG</button>
+      <footer class="bottom-bar">
+        <div class="bottom-left">
+          <div class="key-hints" role="note">
+            <span><kbd>type</kbd> to grow</span>
+            <span><kbd>space</kbd> cuts</span>
+            <span><kbd>backspace</kbd> withers</span>
+            <span><kbd>enter</kbd> clears</span>
+          </div>
+          <button id="tap-to-type-btn" class="tap-type-btn" type="button">
+            write name
+          </button>
         </div>
-      </div>
-    </footer>
+
+        <div class="bottom-right">
+          <div id="type-flower-bar" class="flower-bar" role="radiogroup" aria-label="Flower Style"></div>
+          <div id="type-palette-bar" class="palette-bar" role="radiogroup" aria-label="Color Palettes"></div>
+          <div class="export-group">
+            <button id="export-png-btn" class="pill-btn" type="button">PNG</button>
+            <button id="export-svg-btn" class="pill-btn" type="button">SVG</button>
+          </div>
+        </div>
+      </footer>
+    </div>
   </main>
 
   <!-- POSTER MODE VIEW -->
@@ -94,18 +213,26 @@
       <div class="poster-meta" id="poster-meta">1:1 · 3s loop · 30 fps</div>
 
       <div class="control-block">
-        <label class="control-label" for="poster-words-input">Words</label>
+        <label class="control-label" for="poster-words-input">Name / Words</label>
         <input
           id="poster-words-input"
           class="text-input"
           type="text"
           maxlength="24"
           placeholder="BLOOM"
-          value="BLOOM"
+          value=""
         />
         <button id="poster-regrow-btn" class="secondary-btn" type="button">
           Regrow garden
         </button>
+      </div>
+
+      <div id="poster-portrait-block" class="control-block is-hidden">
+        <span class="control-label">Portrait Showcase</span>
+        <label class="poster-toggle-row">
+          <input id="poster-portrait-toggle" type="checkbox" checked />
+          <span>Include ASCII portrait above name</span>
+        </label>
       </div>
 
       <div class="control-block">

@@ -55,6 +55,17 @@ function cubicTangent(p0, p1, p2, p3, t) {
  * Generates botanical structures anchored around a single character slot.
  */
 export function buildCharBotanicals(char, index, seedBase) {
+  if (char === ' ') {
+    return {
+      char,
+      index,
+      seed: seedBase + index * 7919,
+      stems: [],
+      growth: 1,
+      wither: 0,
+      createdAt: performance.now()
+    };
+  }
   const rng = createRng(seedBase + index * 7919 + char.charCodeAt(0) * 131);
   const stems = [];
   const stemCount = 2 + Math.floor(rng() * 2);
@@ -347,18 +358,24 @@ export function renderGardenScene(ctx, width, height, state) {
     showCursor = false,
     butterfly = null,
     motion = null,
-    loopProgress = 0
+    loopProgress = 0,
+    transparentBg = false,
+    centerYRatio = 0.54,
+    fontScale = 1,
+    placeholderText = ''
   } = state;
 
-  ctx.fillStyle = palette.bg;
-  ctx.fillRect(0, 0, width, height);
+  if (!transparentBg) {
+    ctx.fillStyle = palette.bg;
+    ctx.fillRect(0, 0, width, height);
+  }
 
   const activeItems = [...items];
   const count = Math.max(1, activeItems.length);
 
-  const maxContentWidth = width * 0.82;
+  const maxContentWidth = width * 0.84;
   const baseFontSize = Math.min(height * 0.28, width * 0.18, maxContentWidth / Math.max(2.6, count * 0.72));
-  const fontSize = Math.max(36, baseFontSize);
+  const fontSize = Math.max(28, baseFontSize * fontScale);
 
   ctx.save();
   ctx.font = `700 ${fontSize}px "Playfair Display", Georgia, serif`;
@@ -369,7 +386,7 @@ export function renderGardenScene(ctx, width, height, state) {
   const charWidths = activeItems.map((item) => ctx.measureText(item.char).width + letterSpacing);
   const totalWidth = charWidths.reduce((a, b) => a + b, 0);
   let cursorX = width / 2 - totalWidth / 2;
-  const centerY = height * 0.54;
+  const centerY = height * centerYRatio;
 
   let globalGrowthMult = 1;
   let globalSwayAmp = 0.035;
@@ -579,11 +596,29 @@ export function renderGardenScene(ctx, width, height, state) {
     cursorX += w;
   }
 
+  let placeholderStartX = width / 2;
+  if (activeItems.length === 0 && placeholderText) {
+    ctx.save();
+    const phSize = Math.max(20, Math.round(fontSize * 0.56));
+    ctx.font = `italic 500 ${phSize}px "Playfair Display", Georgia, serif`;
+    ctx.fillStyle = palette.text;
+    ctx.globalAlpha = 0.28;
+    const phWidth = ctx.measureText(placeholderText).width;
+    placeholderStartX = width / 2 - phWidth / 2 - Math.max(8, phSize * 0.22);
+    ctx.fillText(placeholderText, width / 2, centerY);
+    ctx.restore();
+  }
+
   if (showCursor) {
     const blink = Math.sin(time * 4.5) > -0.25;
     if (blink) {
-      const curX = activeItems.length === 0 ? width / 2 : cursorX + fontSize * 0.04;
-      const curH = fontSize * 0.88;
+      const curX =
+        activeItems.length === 0
+          ? placeholderText
+            ? placeholderStartX
+            : width / 2
+          : cursorX + fontSize * 0.04;
+      const curH = activeItems.length === 0 && placeholderText ? fontSize * 0.58 : fontSize * 0.88;
       ctx.fillStyle = palette.text;
       ctx.fillRect(curX, centerY - curH / 2, Math.max(2, fontSize * 0.028), curH);
     }
