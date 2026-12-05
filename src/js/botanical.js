@@ -389,6 +389,7 @@ export function renderGardenScene(ctx, width, height, state) {
   const centerY = height * centerYRatio;
 
   let globalGrowthMult = 1;
+  let globalTextAlpha = 1;
   let globalSwayAmp = 0.035;
   let gustOffset = 0;
   let reachTarget = null;
@@ -401,6 +402,20 @@ export function renderGardenScene(ctx, width, height, state) {
     const p = loopProgress;
     const tau = Math.PI * 2;
     switch (motion.id) {
+      case 'reveal-bloom':
+        globalSwayAmp = 0.045;
+        if (p < 0.62) {
+          globalTextAlpha = clamp(p / 0.14, 0, 1);
+          globalGrowthMult = easeOutCubic(p / 0.62);
+        } else if (p < 0.86) {
+          globalTextAlpha = 1;
+          globalGrowthMult = 1;
+        } else {
+          const fadeOut = 1 - easeOutCubic((p - 0.86) / 0.14);
+          globalTextAlpha = fadeOut;
+          globalGrowthMult = fadeOut;
+        }
+        break;
       case 'breathe':
         globalSwayAmp = 0.055;
         break;
@@ -588,8 +603,11 @@ export function renderGardenScene(ctx, width, height, state) {
     item.lastX = cx;
 
     if (i < visibleCharCount) {
+      ctx.save();
+      ctx.globalAlpha = globalTextAlpha;
       ctx.fillStyle = palette.text;
       ctx.fillText(item.char, cx, centerY);
+      ctx.restore();
       drawItemBotanicals(item, cx, centerY, item.growth, 0, i);
     }
 
@@ -685,6 +703,13 @@ export function renderGardenScene(ctx, width, height, state) {
     const bAngle = Math.cos(p * Math.PI * 4) * 0.35 + 0.3;
     const bAlpha = p < 0.1 ? p / 0.1 : p > 0.9 ? (1 - p) / 0.1 : 1;
     drawButterfly(ctx, bx, by, bAngle, Math.max(12, fontSize * 0.13), p * 36, palette, bAlpha);
+  } else if (motion && motion.id === 'reveal-bloom') {
+    const p = loopProgress;
+    const bAlpha = p < 0.12 ? p / 0.12 : p > 0.84 ? Math.max(0, (1 - p) / 0.16) : 1;
+    const bx = width * (0.18 + 0.04 * Math.sin(p * Math.PI * 2));
+    const by = centerY - fontSize * 0.75 + Math.cos(p * Math.PI * 4) * fontSize * 0.14;
+    const bAngle = Math.sin(p * Math.PI * 4) * 0.22;
+    drawButterfly(ctx, bx, by, bAngle, Math.max(11, fontSize * 0.12), p * 36, palette, bAlpha);
   } else if (butterfly && butterfly.active) {
     drawButterfly(
       ctx,

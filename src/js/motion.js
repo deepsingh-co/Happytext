@@ -3,6 +3,12 @@
  */
 export const MOTION_PRESETS = [
   {
+    id: 'reveal-bloom',
+    name: 'Reveal & bloom',
+    desc: 'Portrait & flowers grow in',
+    durationSec: 6
+  },
+  {
     id: 'breathe',
     name: 'Breathe',
     desc: 'Slow sway',
