@@ -4,13 +4,12 @@
  * Based on Animated ASCII Portrait (MIT License, Copyright (c) 2026 Animated ASCII Portrait contributors).
  */
 
-const RAMP = '  .:-~=+*?!7%8@0';
+const RAMP = ' .,:;i1tfLCG08@';
 const BG_RAMP = ' .,:;~-';
 const SCRAMBLE = '!<>-_\\/[]{}=+*^?#%@$&01';
 const FONT = "'Courier New', ui-monospace, Menlo, monospace";
 const CHAR_ASPECT = 0.6;
-const CHAR_SIZE = 9.5;
-const REVEAL_SECONDS = 3.4;
+const REVEAL_SECONDS = 3.2;
 
 export const DEFAULT_PORTRAIT_SETTINGS = {
   eyes: [],
@@ -80,6 +79,7 @@ export class AsciiPortraitEngine {
     this.imageSrc = '';
     this.settings = structuredClone(DEFAULT_PORTRAIT_SETTINGS);
     this.inkMode = 'auto'; // 'auto' | 'dark' | 'paper'
+    this.renderStyle = 'hd'; // 'hd' | 'blend' | 'photo' | 'classic'
     this.theme = 'dark';
     this.debug = false;
 
@@ -118,6 +118,8 @@ export class AsciiPortraitEngine {
     this.lctx = this.layerCanvas.getContext('2d');
     this.bloomCanvas = document.createElement('canvas');
     this.bctx = this.bloomCanvas.getContext('2d');
+    this.photoCanvas = document.createElement('canvas');
+    this.pctx = this.photoCanvas.getContext('2d');
     this.grainPattern = null;
     this.buildGrainPattern();
   }
@@ -143,6 +145,12 @@ export class AsciiPortraitEngine {
   setInkMode(mode) {
     if (mode === 'auto' || mode === 'dark' || mode === 'paper') {
       this.inkMode = mode;
+    }
+  }
+
+  setRenderStyle(style) {
+    if (style === 'hd' || style === 'blend' || style === 'photo' || style === 'classic') {
+      this.renderStyle = style;
     }
   }
 
@@ -263,9 +271,9 @@ export class AsciiPortraitEngine {
     this.viewport = { w: width, h: height, dpr };
     const rect = stageRect || {
       x: 0,
-      y: Math.min(64, height * 0.08),
+      y: Math.min(54, Math.max(40, height * 0.065)),
       w: width,
-      h: height * 0.64
+      h: Math.max(180, height * 0.55)
     };
     this.stage = rect;
 
@@ -284,21 +292,38 @@ export class AsciiPortraitEngine {
     }
 
     const imgAspect = this.image.width / Math.max(1, this.image.height);
-    const maxH = rect.h * 1.02;
+    const maxH = rect.h * 0.96;
     const maxW = rect.w * 0.88;
     const portraitH = Math.min(maxH, maxW / imgAspect);
-    const scaleFactor = Math.max(0.75, Math.min(1.4, rect.h / 520));
-    const targetCharSize = CHAR_SIZE * scaleFactor;
+    const portraitW = portraitH * imgAspect;
 
-    this.rows = clamp(Math.round(portraitH / targetCharSize), 38, 125);
-    this.cols = Math.max(12, Math.round((this.rows * imgAspect) / CHAR_ASPECT));
-    this.cellH = portraitH / this.rows;
-    this.cellW = this.cellH * CHAR_ASPECT;
-    this.offsetX = rect.x + (rect.w - this.cols * this.cellW) / 2;
-    this.offsetY = rect.y + Math.max(0, (rect.h - this.rows * this.cellH) * 0.28);
+    const targetCharSize =
+      this.renderStyle === 'classic'
+        ? 8.8
+        : this.renderStyle === 'photo'
+          ? 6.4
+          : rect.h >= 640
+            ? 5.0
+            : 4.5;
+    const maxCells = this.renderStyle === 'classic' ? 9000 : 17500;
+
+    let rows = clamp(Math.round(portraitH / targetCharSize), 48, 165);
+    let cols = Math.max(16, Math.round((rows * imgAspect) / CHAR_ASPECT));
+    if (rows * cols > maxCells) {
+      const shrink = Math.sqrt(maxCells / (rows * cols));
+      rows = Math.max(48, Math.floor(rows * shrink));
+      cols = Math.max(16, Math.round((rows * imgAspect) / CHAR_ASPECT));
+    }
+
+    this.rows = rows;
+    this.cols = cols;
+    this.cellH = portraitH / rows;
+    this.cellW = portraitW / cols;
+    this.offsetX = rect.x + (rect.w - cols * this.cellW) / 2;
+    this.offsetY = rect.y + Math.max(0, (rect.h - rows * this.cellH) * 0.28);
     this.mouseRadius = Math.max(95, rect.h * 0.24);
 
-    const { cols, rows, cellW, cellH, offsetX, offsetY } = this;
+    const { cellW, cellH, offsetX, offsetY } = this;
 
     const off = document.createElement('canvas');
     off.width = cols;
@@ -327,15 +352,16 @@ export class AsciiPortraitEngine {
 
     const isBackdrop = (c, r) => {
       const j = (r * cols + c) * 4;
-      if (px[j + 3] < 200) return true;
+      if (px[j + 3] < 180) return true;
       const sat = Math.max(px[j], px[j + 1], px[j + 2]) - Math.min(px[j], px[j + 1], px[j + 2]);
-      return lumAt(c, r) > 0.8 && sat < 30;
+      return lumAt(c, r) > 0.89 && sat < 20;
     };
 
     const bgMask = new Uint8Array(cols * rows);
     const stack = [];
     for (let c = 0; c < cols; c++) stack.push(c, 0, c, rows - 1);
     for (let r = 0; r < rows; r++) stack.push(0, r, cols - 1, r);
+    let bgCount = 0;
     while (stack.length) {
       const r = stack.pop();
       const c = stack.pop();
@@ -343,7 +369,18 @@ export class AsciiPortraitEngine {
         continue;
       }
       bgMask[r * cols + c] = 1;
+      bgCount++;
       stack.push(c + 1, r, c - 1, r, c, r + 1, c, r - 1);
+    }
+
+    // Safeguard: if flood-fill removed > 92% (e.g., high-key white scene), fall back to alpha-only mask
+    if (bgCount > cols * rows * 0.92) {
+      bgMask.fill(0);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (px[(r * cols + c) * 4 + 3] < 160) bgMask[r * cols + c] = 1;
+        }
+      }
     }
 
     const bgAt = (c, r) => (c < 0 || r < 0 || c >= cols || r >= rows ? r < rows : bgMask[r * cols + c]);
@@ -386,18 +423,16 @@ export class AsciiPortraitEngine {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const i = (r * cols + c) * 4;
-        if (bgAt(c, r) || bgAt(c - 1, r) || bgAt(c + 1, r) || bgAt(c, r - 1) || bgAt(c, r + 1)) {
-          continue;
-        }
+        if (bgAt(c, r)) continue;
         const R = px[i];
         const G = px[i + 1];
         const B = px[i + 2];
         const base = lumAt(c, r);
         const detail = base - localMean(c, r);
         const inHand = hand && pointInPoly(c / cols, r / rows, hand);
-        const lum = clamp(base + detail * 1.6, 0, 1);
+        const lum = clamp(base * 0.62 + clamp(base + detail * 0.85, 0, 1) * 0.38, 0, 1);
 
-        const cell = { c, r, R, G, B, lum };
+        const cell = { c, r, R, G, B, lum, base };
         const fd = Math.hypot((c - fcx) / (face.w * cols || 1), (r - fcy) / (face.h * rows || 1));
         const onBody = (this.settings.body || []).some((poly) => pointInPoly(c / cols, r / rows, poly));
         cell.hair =
@@ -405,7 +440,7 @@ export class AsciiPortraitEngine {
             ? clamp((fd - 1) * 1.4, 0, 1) * smooth(fcy - face.h * rows, rows * 0.7, r)
             : 0;
         cell.body = r / rows;
-        cell.delay = 0.25 + clamp(fd / 3.2, 0, 1) * (REVEAL_SECONDS - 1.2) + hash(c, r) * 0.55;
+        cell.delay = 0.2 + clamp(fd / 3.2, 0, 1) * (REVEAL_SECONDS - 1.1) + hash(c, r) * 0.45;
         cell.seed = hash(r, c, 7);
 
         if (inHand && fingers.length) {
@@ -445,35 +480,8 @@ export class AsciiPortraitEngine {
       }
     }
 
-    // Fallback if flood fill stripped almost everything (e.g. bright white graphic on white background)
-    if (this.cells.length < 16) {
-      this.cells = [];
-      this.grid = Array.from({ length: rows }, () => new Array(cols).fill(null));
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const i = (r * cols + c) * 4;
-          if (px[i + 3] < 40) continue;
-          const lum = clamp(lumAt(c, r) + (lumAt(c, r) - localMean(c, r)) * 1.4, 0, 1);
-          const cell = {
-            c,
-            r,
-            R: px[i],
-            G: px[i + 1],
-            B: px[i + 2],
-            lum,
-            hair: 0,
-            body: r / rows,
-            delay: 0.2 + hash(c, r) * 0.8,
-            seed: hash(r, c, 7)
-          };
-          this.cells.push(cell);
-          this.grid[r][c] = cell;
-        }
-      }
-    }
-
     // Backdrop grid covering the whole viewport
-    this.bg.h = Math.max(12, cellH * 2);
+    this.bg.h = Math.max(12, Math.min(18, cellH * 2.4));
     this.bg.w = this.bg.h * CHAR_ASPECT;
     this.bg.cols = Math.ceil(width / this.bg.w);
     this.bg.rows = Math.ceil(height / this.bg.h);
@@ -490,14 +498,17 @@ export class AsciiPortraitEngine {
 
     if (this.cells.length > 0) {
       const sorted = this.cells.map((k) => k.lum).sort((a, b) => a - b);
-      const lo = sorted[Math.floor(sorted.length * 0.03)] || 0;
-      const hi = sorted[Math.floor(sorted.length * 0.97)] || 1;
+      const lo = sorted[Math.floor(sorted.length * 0.02)] || 0;
+      const hi = sorted[Math.floor(sorted.length * 0.98)] || 1;
       for (const k of this.cells) {
-        if (!k.hand) k.lum = clamp((k.lum - lo) / (hi - lo || 1), 0, 1);
+        if (!k.hand) {
+          const stretched = clamp((k.lum - lo) / (hi - lo || 1), 0, 1);
+          k.lum = k.lum * 0.5 + stretched * 0.5;
+        }
       }
     }
 
-    const FEATHER = Math.max(2, Math.round(48 / (cellH || 10)));
+    const FEATHER = Math.max(2, Math.round(16 / (cellH || 6)));
     const dist = new Float32Array(cols * rows).fill(FEATHER);
     const queue = [];
     for (let r = 0; r < rows; r++) {
@@ -533,6 +544,7 @@ export class AsciiPortraitEngine {
         }
       }
     }
+
     for (const k of this.cells) {
       const f = smooth(0, FEATHER, dist[k.r * cols + k.c]);
       k.fade = f;
@@ -543,13 +555,48 @@ export class AsciiPortraitEngine {
       }
     }
 
+    // Build feathered high-resolution photo layer for 'blend' and 'photo' modes
+    this.buildPhotoLayer(cols, rows, FEATHER, dist);
     this.addFlyaways(cols, rows);
     this.applyTheme(palette);
     this.buildEyes();
   }
 
+  buildPhotoLayer(cols, rows, FEATHER, dist) {
+    const maxDim = 960;
+    const scale = Math.min(1, maxDim / Math.max(this.image.width, this.image.height));
+    const pw = Math.max(1, Math.round(this.image.width * scale));
+    const ph = Math.max(1, Math.round(this.image.height * scale));
+    this.photoCanvas.width = pw;
+    this.photoCanvas.height = ph;
+
+    const pctx = this.pctx;
+    pctx.clearRect(0, 0, pw, ph);
+    pctx.imageSmoothingEnabled = true;
+    pctx.imageSmoothingQuality = 'high';
+    pctx.drawImage(this.image, 0, 0, pw, ph);
+
+    const maskCan = document.createElement('canvas');
+    maskCan.width = cols;
+    maskCan.height = rows;
+    const mctx = maskCan.getContext('2d');
+    const mImg = mctx.createImageData(cols, rows);
+    for (let i = 0; i < cols * rows; i++) {
+      const alpha = Math.round(smooth(0, FEATHER, dist[i]) * 255);
+      mImg.data[i * 4 + 3] = alpha;
+    }
+    mctx.putImageData(mImg, 0, 0);
+
+    pctx.save();
+    pctx.globalCompositeOperation = 'destination-in';
+    pctx.imageSmoothingEnabled = true;
+    pctx.imageSmoothingQuality = 'high';
+    pctx.drawImage(maskCan, 0, 0, pw, ph);
+    pctx.restore();
+  }
+
   addFlyaways(cols, rows) {
-    const SUB = 4;
+    const SUB = 3;
     const w = cols * SUB;
     const h = rows * SUB;
     const hi = document.createElement('canvas');
@@ -562,7 +609,7 @@ export class AsciiPortraitEngine {
     for (let i = 0; i < w * h; i++) {
       const j = i * 4;
       if (d[j + 3] < 128) continue;
-      if ((0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255 < 0.8) {
+      if ((0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255 < 0.78) {
         dark[i] = 1;
       }
     }
@@ -597,7 +644,7 @@ export class AsciiPortraitEngine {
           }
         }
         const cover = n / (SUB * SUB);
-        if (cover < 0.06 || cover > 0.55) continue;
+        if (cover < 0.08 || cover > 0.55) continue;
 
         let m = 0;
         let sx = 0;
@@ -645,16 +692,17 @@ export class AsciiPortraitEngine {
           R: R / n,
           G: G / n,
           B: B / n,
-          lum: 0.3,
+          lum: 0.25,
+          base: 0.25,
           wisp: ch,
-          fade: clamp(cover * 2.2, 0.25, 0.85),
+          fade: clamp(cover * 1.9, 0.2, 0.75),
           hair: 1,
           strand,
           body: r / rows,
           sPhase: hash(strand, 1) * 6.283,
           sSpeed: 0.6 + hash(strand, 2) * 0.8,
           sAmp: (0.7 + hash(strand, 3) * 0.8) * (0.4 + 0.6 * smooth(face.x - 0.05, face.x + 0.3, c / cols)),
-          delay: 0.25 + (REVEAL_SECONDS - 1.2) + hash(c, r) * 0.55,
+          delay: 0.2 + (REVEAL_SECONDS - 1.1) + hash(c, r) * 0.45,
           seed: hash(r, c, 7)
         });
       }
@@ -668,21 +716,31 @@ export class AsciiPortraitEngine {
 
     for (const cell of this.cells) {
       const { lum, R, G, B } = cell;
-      const n = clamp(((resolvedTheme === 'dark' ? lum : 1 - lum) - 0.04) / 0.92, 0, 1);
-      const ink = (0.2 + 0.8 * Math.pow(n, 0.85)) * (0.45 + 0.55 * cell.fade);
+      const tone = resolvedTheme === 'dark' ? lum : 1 - lum;
+      const n = clamp((tone - 0.02) / 0.96, 0, 1);
+      const ink = (0.16 + 0.84 * Math.pow(n, 0.88)) * (0.55 + 0.45 * cell.fade);
       cell.ink = ink;
       cell.ch = cell.wisp || RAMP[clamp(Math.round(ink * (RAMP.length - 1)), 0, RAMP.length - 1)];
 
       const grey = (R + G + B) / 3;
-      const sat = 1.35;
+      const sat = 1.18;
       let r = grey + (R - grey) * sat;
       let g = grey + (G - grey) * sat;
       let b = grey + (B - grey) * sat;
       const m = Math.max(r, g, b, 1);
-      const value = resolvedTheme === 'dark' ? 120 + ink * 135 : 110 - ink * 100;
-      r = clamp((r / m) * value, 0, 255) | 0;
-      g = clamp((g / m) * value, 0, 255) | 0;
-      b = clamp((b / m) * value, 0, 255) | 0;
+
+      if (resolvedTheme === 'dark') {
+        const lift = Math.max(lum, 0.12);
+        const value = 40 + 215 * Math.pow(lift, 0.84);
+        r = clamp((r / m) * value, 0, 255) | 0;
+        g = clamp((g / m) * value, 0, 255) | 0;
+        b = clamp((b / m) * value, 0, 255) | 0;
+      } else {
+        const value = Math.max(16, 178 - ink * 160);
+        r = clamp((r / m) * value, 0, 255) | 0;
+        g = clamp((g / m) * value, 0, 255) | 0;
+        b = clamp((b / m) * value, 0, 255) | 0;
+      }
       cell.color = `rgb(${r},${g},${b})`;
     }
   }
@@ -721,24 +779,25 @@ export class AsciiPortraitEngine {
       fixedTimeSec = null,
       showBackdrop = true,
       showLens = true,
-      introZoomScale = 0.55
+      introZoomScale = 0.45,
+      opacityMult = 1
     } = options;
+
+    if (opacityMult <= 0.01) return;
 
     const dpr = this.viewport.dpr || 1;
     const t = fixedTimeSec !== null ? fixedTimeSec : (nowMs - this.startTime) / 1000;
     const motion = this.calib && !this.calib.done ? 0 : this.reduceMotion ? 0.2 : 1;
     const dark = this.theme === 'dark';
 
-    // Keep mouse smooth
     this.mouse.sx += (this.mouse.x - this.mouse.sx) * 0.14;
     this.mouse.sy += (this.mouse.y - this.mouse.sy) * 0.14;
     this.mouse.presence += ((this.mouse.active ? 1 : 0) - this.mouse.presence) * 0.06;
 
     if (showBackdrop) {
-      this.drawBackdrop(targetCtx, width, height, t, motion, dark, palette);
+      this.drawBackdrop(targetCtx, width, height, t, motion, dark, palette, opacityMult);
     }
 
-    // Render portrait onto isolated high-DPI layer so bloom and bottom feather never affect the botanical name
     const lctx = this.lctx;
     lctx.setTransform(1, 0, 0, 1, 0, 0);
     lctx.clearRect(0, 0, this.layerCanvas.width, this.layerCanvas.height);
@@ -747,14 +806,14 @@ export class AsciiPortraitEngine {
     const { cols, rows, cellW, cellH, offsetX, offsetY, stage } = this;
     const face = this.settings.face || { x: 0.5, y: 0.35 };
     const eyeY = this.eyes.length ? this.eyes[0].cy / rows : face.y;
-    const intro = easeOut(t / (REVEAL_SECONDS + 1.4));
+    const intro = easeOut(t / (REVEAL_SECONDS + 1.2));
     const fx = offsetX + face.x * cols * cellW;
     const fy = offsetY + (eyeY + (face.y - eyeY) * intro) * rows * cellH;
     const zoom =
       (1 + (1 - intro) * introZoomScale * motion) *
-      (1 + motion * 0.04 * smooth(REVEAL_SECONDS, REVEAL_SECONDS + 5, t) * (0.5 - 0.5 * Math.cos(t * 0.14)));
-    const driftX = Math.sin(t * 0.21) * 7 * motion;
-    const driftY = Math.cos(t * 0.17) * 4.5 * motion;
+      (1 + motion * 0.035 * smooth(REVEAL_SECONDS, REVEAL_SECONDS + 4, t) * (0.5 - 0.5 * Math.cos(t * 0.14)));
+    const driftX = Math.sin(t * 0.21) * 6 * motion;
+    const driftY = Math.cos(t * 0.17) * 4 * motion;
     const breathe = Math.sin(t * 1.25) * motion;
 
     lctx.save();
@@ -767,15 +826,30 @@ export class AsciiPortraitEngine {
     const R = this.mouseRadius / zoom;
     const pres = this.mouse.presence;
 
+    // Optional crisp photo base layer for 'blend' or 'photo' mode
+    if ((this.renderStyle === 'blend' || this.renderStyle === 'photo') && this.photoCanvas.width > 0) {
+      const photoAlpha =
+        (this.renderStyle === 'photo' ? 1 : 0.48) * smooth(0.15, REVEAL_SECONDS * 0.72, t);
+      if (photoAlpha > 0.01) {
+        lctx.save();
+        lctx.globalAlpha = photoAlpha;
+        lctx.imageSmoothingEnabled = true;
+        lctx.imageSmoothingQuality = 'high';
+        lctx.drawImage(this.photoCanvas, offsetX, offsetY, cols * cellW, rows * cellH);
+        lctx.restore();
+      }
+    }
+
     if (pres > 0.01) {
       const spot = lctx.createRadialGradient(mx, my, 0, mx, my, R * 1.3);
-      spot.addColorStop(0, dark ? `rgba(255,255,255,${0.11 * pres})` : `rgba(255,255,255,${0.42 * pres})`);
+      spot.addColorStop(0, dark ? `rgba(255,255,255,${0.11 * pres})` : `rgba(255,255,255,${0.4 * pres})`);
       spot.addColorStop(1, 'rgba(0,0,0,0)');
       lctx.fillStyle = spot;
       lctx.fillRect(mx - R * 1.3, my - R * 1.3, R * 2.6, R * 2.6);
     }
 
-    const eyeMidX = offsetX + (this.eyes.length ? this.eyes.reduce((s, e) => s + e.cx, 0) / this.eyes.length : 0) * cellW;
+    const eyeMidX =
+      offsetX + (this.eyes.length ? this.eyes.reduce((s, e) => s + e.cx, 0) / this.eyes.length : 0) * cellW;
     const eyeMidY = offsetY + (this.eyes.length ? this.eyes[0].cy : 0) * cellH;
     const wanderX = Math.sin(t * 0.4) * 0.4;
     const wanderY = Math.sin(t * 0.3) * 0.2;
@@ -796,117 +870,121 @@ export class AsciiPortraitEngine {
       return { x, y, age: t - rp.t };
     });
 
-    lctx.font = `bold ${cellH * 1.1}px ${FONT}`;
-    lctx.textBaseline = 'top';
-    let lastStyle = '';
+    const asciiLayerAlpha = this.renderStyle === 'photo' ? 0 : this.renderStyle === 'blend' ? 0.8 : 1;
     const glowing = [];
 
-    for (const cell of this.cells) {
-      const p = (t - cell.delay) / 0.7;
-      if (p <= 0) continue;
-      let ch = cell.ch;
-      let color = cell.color;
-      let alpha = cell.fade;
-      if (p < 1) {
-        alpha *= p;
-        ch = SCRAMBLE[Math.floor(t * 30 + cell.seed * 100) % SCRAMBLE.length];
-      }
+    if (asciiLayerAlpha > 0) {
+      lctx.font = `600 ${cellH * 1.02}px ${FONT}`;
+      lctx.textBaseline = 'top';
+      let lastStyle = '';
 
-      let x = offsetX + cell.c * cellW;
-      let y = offsetY + cell.r * cellH;
-      let glow = 0;
-
-      const lower = smooth(0.45, 1, cell.body);
-      y -= breathe * 3.0 * lower;
-      x += (x - chestX) * 0.006 * breathe * lower + Math.sin(t * 0.55) * 1.5 * lower * motion;
-
-      if (cell.hair) {
-        const w = cell.hair * motion * cell.sAmp;
-        const sp = cell.sSpeed;
-        const ph = cell.sPhase;
-        const gust = Math.pow(0.5 + 0.5 * Math.sin(t * sp + ph - cell.r * 0.09), 2);
-        const flutter = Math.sin(t * sp * 3.1 + cell.r * 0.35 + ph * 2) * 0.25;
-        x += (wind.x * gust * 2.4 + flutter) * w * cellW;
-        y += wind.y * gust * 2.4 * w * cellH * 0.6;
-      }
-
-      if (cell.finger !== undefined && p >= 1) {
-        if (cell.crease) {
-          ch = ':';
-          alpha *= 0.5;
-        } else {
-          if (cell.core) ch = '@';
-          const wave = (t * 0.7 - cell.finger * 0.18) % 2.5;
-          const glint = 1 - Math.abs(wave * 1.6 - cell.along) * 4;
-          glow = Math.max(glow, cell.core ? 0.25 : 0.1, glint > 0 ? glint * 0.9 : 0);
+      for (const cell of this.cells) {
+        const p = (t - cell.delay) / 0.65;
+        if (p <= 0) continue;
+        let ch = cell.ch;
+        let color = cell.color;
+        let alpha = cell.fade * asciiLayerAlpha;
+        if (p < 1) {
+          alpha *= p;
+          ch = SCRAMBLE[Math.floor(t * 30 + cell.seed * 100) % SCRAMBLE.length];
         }
-      }
 
-      if (cell.eye && p >= 1 && cell.eye.lid) {
-        const src = this.grid[cell.r - Math.round(this.gaze.y)]?.[cell.c - Math.round(this.gaze.x * 2)];
-        if (src && src.eye && Math.abs(cell.eye.u) < 0.85) {
-          ch = src.ch;
-          color = src.color;
+        let x = offsetX + cell.c * cellW;
+        let y = offsetY + cell.r * cellH;
+        let glow = 0;
+
+        const lower = smooth(0.45, 1, cell.body);
+        y -= breathe * 2.8 * lower;
+        x += (x - chestX) * 0.005 * breathe * lower + Math.sin(t * 0.55) * 1.4 * lower * motion;
+
+        if (cell.hair) {
+          const w = cell.hair * motion * cell.sAmp;
+          const sp = cell.sSpeed;
+          const ph = cell.sPhase;
+          const gust = Math.pow(0.5 + 0.5 * Math.sin(t * sp + ph - cell.r * 0.09), 2);
+          const flutter = Math.sin(t * sp * 3.1 + cell.r * 0.35 + ph * 2) * 0.25;
+          x += (wind.x * gust * 2.2 + flutter) * w * cellW;
+          y += wind.y * gust * 2.2 * w * cellH * 0.6;
         }
-        const lidLine = -1 + 2.2 * blink;
-        if (cell.eye.v < lidLine - 0.35) {
-          ch = cell.eye.lid.ch;
-          color = cell.eye.lid.color;
-        } else if (cell.eye.v < lidLine + 0.35 && blink > 0.05) {
-          ch = '-';
-          color = dark ? '#2a2a2a' : '#111';
+
+        if (cell.finger !== undefined && p >= 1) {
+          if (cell.crease) {
+            ch = ':';
+            alpha *= 0.5;
+          } else {
+            if (cell.core) ch = '@';
+            const wave = (t * 0.7 - cell.finger * 0.18) % 2.5;
+            const glint = 1 - Math.abs(wave * 1.6 - cell.along) * 4;
+            glow = Math.max(glow, cell.core ? 0.25 : 0.1, glint > 0 ? glint * 0.9 : 0);
+          }
         }
-      }
 
-      if (pres > 0.01) {
-        const dx = x - mx;
-        const dy = y - my;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < R * R) {
-          const d = Math.sqrt(d2) || 1;
-          const f = Math.pow(1 - d2 / (R * R), 2) * pres;
-          const wave = Math.sin(d * 0.09 - t * 6);
-          const push = wave * f * 4.5 * motion;
-          x += (dx / d) * push;
-          y += (dy / d) * push;
-          glow = Math.max(glow, wave) * f * 0.6;
+        if (cell.eye && p >= 1 && cell.eye.lid) {
+          const src = this.grid[cell.r - Math.round(this.gaze.y)]?.[cell.c - Math.round(this.gaze.x * 2)];
+          if (src && src.eye && Math.abs(cell.eye.u) < 0.85) {
+            ch = src.ch;
+            color = src.color;
+          }
+          const lidLine = -1 + 2.2 * blink;
+          if (cell.eye.v < lidLine - 0.35) {
+            ch = cell.eye.lid.ch;
+            color = cell.eye.lid.color;
+          } else if (cell.eye.v < lidLine + 0.35 && blink > 0.05) {
+            ch = '-';
+            color = dark ? '#2a2a2a' : '#111';
+          }
         }
-      }
 
-      for (const rp of rippleWorld) {
-        const radius = rp.age * 420;
-        const rdx = x - rp.x;
-        const rdy = y - rp.y;
-        const rd = Math.hypot(rdx, rdy);
-        const band = 1 - Math.abs(rd - radius) / 50;
-        if (band > 0) {
-          const k = band * band * (1 - rp.age / 2.5);
-          x += (rdx / (rd || 1)) * k * 10;
-          y += (rdy / (rd || 1)) * k * 10;
-          glow = Math.max(glow, k);
+        if (pres > 0.01) {
+          const dx = x - mx;
+          const dy = y - my;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < R * R) {
+            const d = Math.sqrt(d2) || 1;
+            const f = Math.pow(1 - d2 / (R * R), 2) * pres;
+            const wave = Math.sin(d * 0.09 - t * 6);
+            const push = wave * f * 4.0 * motion;
+            x += (dx / d) * push;
+            y += (dy / d) * push;
+            glow = Math.max(glow, wave) * f * 0.5;
+          }
         }
+
+        for (const rp of rippleWorld) {
+          const radius = rp.age * 420;
+          const rdx = x - rp.x;
+          const rdy = y - rp.y;
+          const rd = Math.hypot(rdx, rdy);
+          const band = 1 - Math.abs(rd - radius) / 50;
+          if (band > 0) {
+            const k = band * band * (1 - rp.age / 2.5);
+            x += (rdx / (rd || 1)) * k * 10;
+            y += (rdy / (rd || 1)) * k * 10;
+            glow = Math.max(glow, k);
+          }
+        }
+
+        if (p >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.996) {
+          glow = Math.max(glow, 0.55);
+        }
+
+        if (ch === ' ') continue;
+        if (color + alpha !== lastStyle) {
+          lctx.fillStyle = color;
+          lctx.globalAlpha = alpha;
+          lastStyle = color + alpha;
+        }
+        lctx.fillText(ch, x, y);
+        if (glow > 0.03) glowing.push(ch, x, y, glow * cell.fade);
       }
 
-      if (p >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.996) {
-        glow = Math.max(glow, 0.6);
+      lctx.fillStyle = dark ? '#ffffff' : '#000000';
+      for (let i = 0; i < glowing.length; i += 4) {
+        lctx.globalAlpha = Math.min(1, glowing[i + 3] * 0.72);
+        lctx.fillText(glowing[i], glowing[i + 1], glowing[i + 2]);
       }
-
-      if (ch === ' ') continue;
-      if (color + alpha !== lastStyle) {
-        lctx.fillStyle = color;
-        lctx.globalAlpha = alpha;
-        lastStyle = color + alpha;
-      }
-      lctx.fillText(ch, x, y);
-      if (glow > 0.03) glowing.push(ch, x, y, glow * cell.fade);
+      lctx.globalAlpha = 1;
     }
-
-    lctx.fillStyle = dark ? '#ffffff' : '#000000';
-    for (let i = 0; i < glowing.length; i += 4) {
-      lctx.globalAlpha = Math.min(1, glowing[i + 3] * 0.8);
-      lctx.fillText(glowing[i], glowing[i + 1], glowing[i + 2]);
-    }
-    lctx.globalAlpha = 1;
 
     if (this.debug) {
       lctx.globalAlpha = 0.42;
@@ -951,13 +1029,12 @@ export class AsciiPortraitEngine {
 
     lctx.restore();
 
-    if (dark) {
+    if (dark && this.renderStyle !== 'photo') {
       this.drawBloom(lctx, width, height);
     }
 
-    // Softly dissolve bottom edge of portrait area so it never overlaps harshly onto the name below
-    const fadeStart = stage.y + stage.h * 0.88;
-    const fadeEnd = Math.min(height, stage.y + stage.h + 30);
+    const fadeStart = stage.y + stage.h * 0.9;
+    const fadeEnd = Math.min(height, stage.y + stage.h + 26);
     if (fadeEnd > fadeStart) {
       lctx.save();
       lctx.globalCompositeOperation = 'destination-out';
@@ -970,7 +1047,7 @@ export class AsciiPortraitEngine {
     }
 
     targetCtx.save();
-    targetCtx.globalAlpha = smooth(0, 0.9, t);
+    targetCtx.globalAlpha = smooth(0, 0.75, t) * opacityMult;
     targetCtx.drawImage(this.layerCanvas, 0, 0, width, height);
     targetCtx.restore();
 
@@ -979,14 +1056,14 @@ export class AsciiPortraitEngine {
     }
   }
 
-  drawBackdrop(ctx, width, height, t, motion, dark, palette) {
+  drawBackdrop(ctx, width, height, t, motion, dark, palette, opacityMult = 1) {
     const [tr, tg, tb] = hexToRgb(palette?.text || (dark ? '#d4d4d8' : '#3f3f46'));
     ctx.save();
     ctx.font = `${this.bg.h * 0.95}px ${FONT}`;
     ctx.textBaseline = 'top';
     ctx.fillStyle = `rgb(${tr},${tg},${tb})`;
     const tm = t * motion;
-    const fade = smooth(0, 1.4, t);
+    const fade = smooth(0, 1.2, t) * opacityMult;
 
     for (let r = 0; r < this.bg.rows; r++) {
       for (let c = 0; c < this.bg.cols; c++) {
@@ -1001,7 +1078,7 @@ export class AsciiPortraitEngine {
         const beam = Math.exp(-Math.pow((u - 0.15 - w * 0.55) * 4.2, 2)) * (1 - w * 0.5);
         const level = v * (0.35 + beam * 0.9);
         if (level < 0.26) continue;
-        ctx.globalAlpha = fade * clamp((level - 0.26) * (dark ? 0.55 : 0.4), 0, 0.3);
+        ctx.globalAlpha = fade * clamp((level - 0.26) * (dark ? 0.5 : 0.36), 0, 0.28);
         ctx.fillText(
           BG_RAMP[clamp(Math.floor(level * BG_RAMP.length), 1, BG_RAMP.length - 1)],
           c * this.bg.w,
@@ -1010,7 +1087,7 @@ export class AsciiPortraitEngine {
       }
     }
 
-    ctx.fillStyle = `rgba(${tr},${tg},${tb},${dark ? 0.26 : 0.16})`;
+    ctx.fillStyle = `rgba(${tr},${tg},${tb},${(dark ? 0.24 : 0.14) * opacityMult})`;
     ctx.globalAlpha = 1;
     for (const d of this.dust) {
       const x = ((d.x + t * 0.004 * d.s) % 1) * width;
@@ -1032,9 +1109,9 @@ export class AsciiPortraitEngine {
 
     lctx.save();
     lctx.globalCompositeOperation = 'lighter';
-    lctx.globalAlpha = 0.55;
+    lctx.globalAlpha = 0.2;
     if ('filter' in lctx) {
-      lctx.filter = 'blur(5px)';
+      lctx.filter = 'blur(3px)';
     }
     lctx.drawImage(this.bloomCanvas, 0, 0, width, height);
     lctx.restore();
@@ -1045,13 +1122,13 @@ export class AsciiPortraitEngine {
     const cy = height * 0.42;
     const vig = ctx.createRadialGradient(cx, cy, height * 0.38, cx, cy, Math.max(width, height) * 0.72);
     vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, dark ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.14)');
+    vig.addColorStop(1, dark ? 'rgba(0,0,0,0.38)' : 'rgba(0,0,0,0.12)');
     ctx.save();
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, width, height);
 
     if (this.grainPattern) {
-      ctx.globalAlpha = dark ? 0.04 : 0.045;
+      ctx.globalAlpha = dark ? 0.032 : 0.035;
       ctx.globalCompositeOperation = 'overlay';
       ctx.translate(Math.random() * 160, Math.random() * 160);
       ctx.fillStyle = this.grainPattern;
