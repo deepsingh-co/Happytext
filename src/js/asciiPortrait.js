@@ -1103,21 +1103,22 @@ export class AsciiPortraitEngine {
   }
 
   drawBloom(lctx, width, height) {
-    const bw = Math.max(1, Math.ceil(width / 3));
-    const bh = Math.max(1, Math.ceil(height / 3));
+    const bw = Math.max(1, Math.ceil(width / 6));
+    const bh = Math.max(1, Math.ceil(height / 6));
     if (this.bloomCanvas.width !== bw || this.bloomCanvas.height !== bh) {
       this.bloomCanvas.width = bw;
       this.bloomCanvas.height = bh;
     }
     this.bctx.clearRect(0, 0, bw, bh);
+    this.bctx.imageSmoothingEnabled = true;
+    this.bctx.imageSmoothingQuality = 'low';
     this.bctx.drawImage(this.layerCanvas, 0, 0, bw, bh);
 
     lctx.save();
     lctx.globalCompositeOperation = 'lighter';
-    lctx.globalAlpha = 0.2;
-    if ('filter' in lctx) {
-      lctx.filter = 'blur(3px)';
-    }
+    lctx.globalAlpha = 0.24;
+    lctx.imageSmoothingEnabled = true;
+    lctx.imageSmoothingQuality = 'high';
     lctx.drawImage(this.bloomCanvas, 0, 0, width, height);
     lctx.restore();
   }

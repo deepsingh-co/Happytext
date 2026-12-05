@@ -1396,37 +1396,39 @@ function tick(now) {
       placeholderText: 'Write a name…'
     });
   } else if (state.mode === 'poster') {
-    const loopDuration = state.motion.durationSec;
-    const elapsedSec = Math.max(0, (now - state.posterLoopAnchorMs) / 1000);
-    const loopProgress = (elapsedSec % loopDuration) / loopDuration;
-    const portraitForPoster =
-      state.posterIncludePortrait && !state.portraitHidden && posterPortrait.hasImage()
-        ? posterPortrait
-        : null;
+    if (!state.isExporting) {
+      const loopDuration = state.motion.durationSec;
+      const elapsedSec = Math.max(0, (now - state.posterLoopAnchorMs) / 1000);
+      const loopProgress = (elapsedSec % loopDuration) / loopDuration;
+      const portraitForPoster =
+        state.posterIncludePortrait && !state.portraitHidden && posterPortrait.hasImage()
+          ? posterPortrait
+          : null;
 
-    let posterOpts = {};
-    if (state.posterReplayStartMs !== null) {
-      const replayAge = (now - state.posterReplayStartMs) / 1000;
-      if (replayAge < 4.6) {
-        posterOpts =
-          state.motion.id === 'reveal-bloom'
-            ? { useItemGrowth: true }
-            : { replaySec: replayAge, useItemGrowth: true };
-      } else {
-        state.posterReplayStartMs = null;
+      let posterOpts = {};
+      if (state.posterReplayStartMs !== null) {
+        const replayAge = (now - state.posterReplayStartMs) / 1000;
+        if (replayAge < 4.6) {
+          posterOpts =
+            state.motion.id === 'reveal-bloom'
+              ? { useItemGrowth: true }
+              : { replaySec: replayAge, useItemGrowth: true };
+        } else {
+          state.posterReplayStartMs = null;
+        }
       }
-    }
 
-    renderPosterFrame(
-      posterCtx,
-      state.items,
-      state.palette,
-      state.flowerStyle,
-      state.motion,
-      loopProgress,
-      portraitForPoster,
-      posterOpts
-    );
+      renderPosterFrame(
+        posterCtx,
+        state.items,
+        state.palette,
+        state.flowerStyle,
+        state.motion,
+        loopProgress,
+        portraitForPoster,
+        posterOpts
+      );
+    }
   } else if (state.mode === 'animations') {
     state.animCards.forEach((card) => {
       const loopDuration = card.preset.durationSec;
